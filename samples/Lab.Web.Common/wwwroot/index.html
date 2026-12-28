@@ -7,75 +7,25 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top" id="top">
-  <div class="brand"><b>Laboratório de mensagens</b><span>dados ilustrativos</span></div>
-  <nav class="menu"><a href="/" class="on">Laboratório</a><a href="/atividade.html">Atividade<span class="badge hidden" id="nav-badge"></span></a><a href="/modos.html">Modos de leitura</a></nav>
-  <div class="seg" id="envs"></div>
-  <div class="top-right">
-    <span class="conn" id="conn"><i></i><span>A verificar...</span></span>
-    <button class="btn ghost hidden" id="setup">Preparar topics</button>
-    <button class="btn ghost" id="reset">Repor</button>
-  </div>
+<header id="top">
+  <b id="brand">Laboratório de mensagens</b><span class="mute">dados ilustrativos</span>
+  <span class="spacer"></span>
+  <span id="conn" class="mute">A verificar...</span>
+  <span class="row" id="envs"></span>
+  <a href="/dashboard.html">Dashboard de comparação →</a>
 </header>
-
-<main class="grid">
-  <!-- ================= PUBLICAÇÃO ================= -->
-  <section class="panel">
-    <div class="panel-h">
-      <div>
-        <h2>Publicação</h2>
-        <p class="hint">Instâncias do mesmo grupo repartem as mensagens. Grupos diferentes recebem cada um a sua cópia.</p>
-      </div>
-      <code id="pub-subject">lab.maquinas.estado</code>
-    </div>
-
-    <div class="controls">
-      <button class="btn primary" id="pub-toggle">Publicar</button>
-      <button class="btn" id="pub-once">Enviar 1</button>
-      <div class="seg small" id="pub-rate">
-        <button data-v="1000">Lento</button><button data-v="500" class="on">Normal</button><button data-v="200">Rápido</button>
-      </div>
-      <div class="seg small" id="commit-mode" title="Quando as novas instâncias confirmam ao Kafka o que já trataram (commit)">
-        <button data-commit="auto">Confirma a cada 5 s</button><button data-commit="mensagem">Confirma cada mensagem</button>
-      </div>
-      <span class="spacer"></span>
-      <button class="btn" data-add-sub="painel">+ Painel de estado</button>
-      <button class="btn" data-add-sub="qualidade">+ Qualidade</button>
-    </div>
-
-    <div class="legend" id="pub-legend"></div>
-    <div class="stats" id="pub-stats"></div>
-    <div class="cards" id="subs"></div>
+<main>
+  <section class="card">
+    <h1 id="title">O que vamos mostrar</h1>
+    <p>Máquinas e aplicações da fábrica trocam <b>mensagens</b>. Em vez de falarem diretamente umas com as outras,
+      entregam-nas a um intermediário (o <b id="platform">intermediário</b>), que as guarda e distribui.
+      Siga os seis cenários por ordem: em cada um, carregue em <b>Executar</b> e espere pelo resultado.</p>
+    <p class="mute">Cada execução escreve no intermediário (cria topics "lab.*" se faltarem).</p>
   </section>
-
-  <!-- ================= PEDIDO-RESPOSTA ================= -->
-  <section class="panel">
-    <div class="panel-h">
-      <div>
-        <h2>Pedido-resposta</h2>
-        <p class="hint">Uma aplicação pergunta e espera. As instâncias do grupo repartem os pedidos. Se falhar, a resposta é um erro.</p>
-      </div>
-      <code id="req-subject">lab.receitas.pedido</code>
-    </div>
-
-    <div class="controls">
-      <label class="field">Pedidos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
-      <div class="seg small" id="req-timeout">
-        <button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button>
-      </div>
-      <label class="check"><input type="checkbox" id="req-invalid"> cada 4.º inválido</label>
-      <button class="btn primary" id="req-toggle">Enviar pedidos</button>
-      <span class="spacer"></span>
-      <button class="btn" data-add-resp="receitas">+ Serviço de receitas</button>
-    </div>
-
-    <div class="legend" id="req-legend"></div>
-    <div class="stats" id="req-stats"></div>
-    <div class="cards" id="resps"></div>
-    <div class="results" id="req-results"></div>
-  </section>
+  <div id="scenarios" style="display:grid;gap:16px"></div>
+  <details class="card"><summary>Extra: voltar a ler o histórico e entrega adiada</summary><div id="extras" style="display:grid;gap:16px;margin-top:12px"></div></details>
+  <details class="card"><summary>Registo técnico (o que aconteceu, passo a passo)</summary><pre id="log"></pre></details>
 </main>
-
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body>

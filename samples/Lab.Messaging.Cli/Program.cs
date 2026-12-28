@@ -217,65 +217,16 @@ async Task RequestAsync(string subject)
     }
 }
 
-// Carga simples e igual para as duas plataformas: N mensagens, um produtor, um consumidor.
 async Task BenchAsync(string subject)
 {
     var count = Math.Max(1, Int("count", 10000));
     var size = Math.Max(1, Int("size", 200));
     var parallel = Math.Max(1, Int("parallel", 100));
-    await broker.EnsureAsync(env, [subject, subject + Delivery.DeadLetterSuffix]);
-
-    var run = Guid.NewGuid().ToString("N")[..8];
-    var latencies = new double[count];
-    var seen = new bool[count];
-    var received = 0;
-    var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var clock = Stopwatch.StartNew();
-
-    await using var subscription = bus.Subscribe(subject, $"bench-{run}", (message, _) =>
-    {
-        var parts = message.Body.Split('|');
-        if (parts[0] != run) return Task.CompletedTask;
-        var i = int.Parse(parts[1], CultureInfo.InvariantCulture);
-        if (i < 0) { ready.TrySetResult(); return Task.CompletedTask; }
-        if (!seen[i])
-        {
-            seen[i] = true;
-            latencies[i] = clock.Elapsed.TotalMilliseconds - double.Parse(parts[2], CultureInfo.InvariantCulture);
-            if (++received == count) done.TrySetResult();
-        }
-
-        return Task.CompletedTask;
-    });
-
-    // Espera que o consumidor esteja mesmo a ler antes de começar a medir.
-    for (var attempt = 0; !ready.Task.IsCompleted && attempt < 60; attempt++)
-    {
-        await bus.PublishAsync(subject, $"{run}|-1|0", "aquecimento", cts.Token);
-        await Task.WhenAny(ready.Task, Task.Delay(500, cts.Token));
-    }
-
-    await ready.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
-
-    var filler = new string('x', size);
-    var start = clock.Elapsed.TotalSeconds;
-    await Parallel.ForEachAsync(Enumerable.Range(0, count),
-        new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = cts.Token },
-        async (i, ct) => await bus.PublishAsync(subject,
-            string.Create(CultureInfo.InvariantCulture, $"{run}|{i}|{clock.Elapsed.TotalMilliseconds}|{filler}"), $"k{i % 100}", ct));
-    var sentAt = clock.Elapsed.TotalSeconds - start;
-
-    try { await done.Task.WaitAsync(TimeSpan.FromSeconds(Int("timeout", 120)), cts.Token); }
-    catch (TimeoutException) { Write(ConsoleColor.Red, "Nem todas chegaram dentro do tempo limite."); }
-    var total = clock.Elapsed.TotalSeconds - start;
-
-    var sorted = latencies.Where((_, i) => seen[i]).OrderBy(x => x).ToArray();
-    double P(double q) => sorted.Length == 0 ? 0 : sorted[Math.Max(0, (int)Math.Ceiling(q * sorted.Length) - 1)];
+    var r = await Bench.RunAsync(broker, env, bus, subject, count, size, parallel, TimeSpan.FromSeconds(Int("timeout", 120)), cts.Token);
     Console.WriteLine($"{broker.Name} {env}: {count} mensagens de {size} bytes, {parallel} envios em paralelo, confirmação {(periodic ? "em lote (auto)" : "por mensagem")}");
-    Console.WriteLine($"  envio     {count / sentAt,10:0} msg/s");
-    Console.WriteLine($"  consumo   {sorted.Length / total,10:0} msg/s (recebidas {sorted.Length}, em falta {count - sorted.Length})");
-    Console.WriteLine($"  latência  p50 {P(0.50):0.0} ms   p95 {P(0.95):0.0} ms   p99 {P(0.99):0.0} ms");
+    Console.WriteLine($"  envio     {r.SendPerSecond,10:0} msg/s");
+    Console.WriteLine($"  consumo   {r.ConsumePerSecond,10:0} msg/s (recebidas {r.Received}, em falta {count - r.Received})");
+    Console.WriteLine($"  latência  p50 {r.P50:0.0} ms   p95 {r.P95:0.0} ms   p99 {r.P99:0.0} ms");
 }
 
 async Task WaitForCtrlC()

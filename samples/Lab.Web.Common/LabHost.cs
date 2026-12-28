@@ -19,6 +19,7 @@ public static class LabHost
         builder.Services.AddSingleton(_ => broker(builder.Configuration));
         builder.Services.AddSingleton(_ => native(builder.Configuration));
         builder.Services.AddSingleton<LabState>();
+        builder.Services.AddSingleton<Scenarios>();
 
         var app = builder.Build();
 
@@ -63,37 +64,38 @@ public static class LabHost
         }
 
         var api = app.MapGroup("/api");
-        api.MapGet("/state", (LabState s) => s.Snapshot());
-        api.MapGet("/activity", (long? after, LabState s) => s.Activity(after ?? 0));
-        api.MapPost("/commit-mode/{mode}", (string mode, LabState s) => Do(() => s.SetCommitMode(mode)));
-        api.MapPost("/env/{env}", (string env, LabState s, NativeLab n) => Do(async () => { await n.StopAsync(); await s.SetEnvAsync(env); }));
-        api.MapPost("/setup", (LabState s) => Do(s.SetupAsync));
-        api.MapPost("/reset", (LabState s) => Do(s.ResetAsync));
+        api.MapGet("/state", (LabState s, Scenarios r) =>
+        {
+            var lab = s.Snapshot();
+            return new
+            {
+                lab.Broker, lab.Env, lab.Environments, lab.Connected, lab.Bootstrap,
+                Run = r.State(),
+                Events = lab.Events,
+            };
+        });
+        api.MapGet("/results", () => new { Kafka = ResultStore.Load("Kafka"), Pulsar = ResultStore.Load("Pulsar") });
+        api.MapPost("/env/{env}", (string env, LabState s, Scenarios r) => Do(async () => { await r.CleanAsync(); await s.SetEnvAsync(env); }));
+        api.MapPost("/run/{id}", (string id, Scenarios r) => Do(() => r.StartAsync(id)));
+        api.MapPost("/stop", (Scenarios r) => Do(r.StopAsync));
+        api.MapPost("/clean", (Scenarios r) => Do(r.CleanAsync));
 
-        api.MapPost("/subscribers/{group}", (string group, LabState s) => Do(() => s.AddSubscriberAsync(group)));
-        api.MapPost("/responders/{group}", (string group, LabState s) => Do(() => s.AddResponderAsync(group)));
-        api.MapDelete("/instances/{name}", (string name, LabState s) => Do(() => s.RemoveAsync(name)));
-        api.MapPost("/instances/{name}/crash", (string name, LabState s) => Do(() => s.CrashAsync(name)));
-        api.MapPost("/instances/{name}/delay/{ms:int}", (string name, int ms, LabState s) => Do(() => s.SetDelay(name, ms)));
-        api.MapPost("/instances/{name}/fail/{on:bool}", (string name, bool on, LabState s) => Do(() => s.SetFailing(name, on)));
-
-        api.MapPost("/publisher/start/{ms:int}", (int ms, LabState s) => Do(() => s.StartPublisher(ms)));
-        api.MapPost("/publisher/stop", (LabState s) => Do(s.StopPublisherAsync));
-        api.MapPost("/publisher/once", (LabState s) => Do(s.PublishOnceAsync));
-
-        api.MapPost("/requests", (RequestBatch batch, LabState s) => Do(() => s.StartRequests(batch)));
-        api.MapPost("/requests/stop", (LabState s) => Do(s.StopRequestsAsync));
-
-        var explore = api.MapGroup("/native");
-        explore.MapGet("/state", (NativeLab n, LabState s) => n.Snapshot(s.Env));
-        explore.MapPost("/start/{mode}", (string mode, NativeLab n, LabState s) => Do(() => n.StartAsync(s.Env, mode)));
-        explore.MapPost("/stop", (NativeLab n) => Do(n.StopAsync));
-        explore.MapPost("/consumers/add", (NativeLab n) => Do(n.AddAsync));
-        explore.MapPost("/consumers/remove", (NativeLab n) => Do(n.RemoveAsync));
-        explore.MapPost("/send/{count:int}", (int count, NativeLab n) => Do(() => n.SendAsync(count)));
-        explore.MapPost("/reject", (NativeLab n) => Do(n.RejectNext));
-        explore.MapPost("/rewind/{seconds:int}", (int seconds, NativeLab n) => Do(() => n.RewindAsync(seconds)));
-        explore.MapPost("/delayed/{seconds:int}", (int seconds, NativeLab n) => Do(() => n.SendDelayedAsync(seconds)));
+        // Modo manual: mexer no que o cenário deixou ligado ("e se desligares agora?").
+        Task<IResult> Manual(Scenarios r, Func<Task> action) => Do(() => r.Busy
+            ? throw new InvalidOperationException("O cenário ainda está a correr. Espere ou carregue em Parar.")
+            : action());
+        api.MapPost("/manual/publish", (Scenarios r, LabState s, NativeLab n) => Manual(r, async () =>
+        {
+            if (n.Snapshot(s.Env).Running) await n.SendAsync(60);
+            else for (var i = 0; i < 10; i++) await s.PublishOnceAsync();
+        }));
+        api.MapPost("/manual/requests", (Scenarios r, LabState s) => Manual(r, () => s.StartRequests(new RequestBatch(10, 200, 5000, 0))));
+        api.MapPost("/manual/add/{group}", (string group, Scenarios r, LabState s, NativeLab n) => Manual(r, () =>
+            n.Snapshot(s.Env).Running ? n.AddAsync()
+            : group == "receitas" ? s.AddResponderAsync(group) : s.AddSubscriberAsync(group)));
+        api.MapPost("/manual/remove", (Scenarios r, NativeLab n) => Manual(r, n.RemoveAsync));
+        api.MapPost("/manual/crash/{name}", (string name, Scenarios r, LabState s) => Manual(r, () => s.CrashAsync(name)));
+        api.MapPost("/manual/fail/{name}/{on:bool}", (string name, bool on, Scenarios r, LabState s) => Manual(r, () => s.SetFailing(name, on)));
 
         Console.WriteLine($"Laboratório {app.Services.GetRequiredService<ILabBroker>().Name}: {url}  (Ctrl+C para sair)");
         app.Run();

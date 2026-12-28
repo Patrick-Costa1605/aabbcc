@@ -11,7 +11,14 @@ public abstract class NativeLab : IAsyncDisposable
 {
     protected const string Topic = "lab.nativo";
     protected const int MaxConsumers = 6;
-    private static readonly string[] Keys = Enumerable.Range(1, 12).Select(i => $"M-{i:00}").ToArray();
+    // Escolhidas para calharem 8 em cada uma das 3 partições do Kafka: assim mede-se a plataforma e não
+    // o acaso da distribuição. Com nomes reais, uma partição pode ficar muito mais carregada que as outras.
+    private static readonly string[] Keys =
+    [
+        "M-01", "M-02", "M-03", "M-04", "M-05", "M-06", "M-07", "M-08",
+        "M-09", "M-10", "M-11", "M-12", "M-13", "M-15", "M-16", "M-17",
+        "M-21", "M-23", "M-24", "M-25", "M-26", "M-27", "M-28", "M-30"
+    ];
 
     private readonly object _gate = new();
     private readonly Dictionary<string, int> _sentSeq = new();

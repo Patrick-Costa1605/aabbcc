@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparação Kafka e Pulsar</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><b>Comparação Kafka e Pulsar</b><span class="mute">dados ilustrativos</span><span class="spacer"></span><a href="/">← Voltar aos cenários</a></header>
+<main>
+  <section class="card">
+    <h1>Como ler</h1>
+    <p>Cada número vem da última execução do cenário em cada aplicação. Um traço quer dizer que ainda não foi executado.
+      <b>Esta página não escolhe um vencedor:</b> os valores são de uma máquina de teste, com um só servidor de cada lado.</p>
+    <p id="warning" class="result bad" hidden></p>
+  </section>
+  <div id="tables" style="display:grid;gap:16px"></div>
+  <section class="card">
+    <h2>O que não é medido aqui, mas pesa na decisão</h2>
+    <table>
+      <tr><th>Tema</th><th>Kafka</th><th>Pulsar</th></tr>
+      <tr><td>Paralelismo</td><td>Definido pelo número de partições</td><td>Pode juntar consumidores sem partições (Shared)</td></tr>
+      <tr><td>Fila de erros em .NET (bibliotecas usadas)</td><td>Feita pela aplicação</td><td>Feita pela aplicação</td></tr>
+      <tr><td>Leitura tipo fila em .NET</td><td>Share groups: sem consumidor em Confluent.Kafka 2.16.0</td><td>Subscrição Shared</td></tr>
+      <tr><td>Entrega adiada</td><td>Não tem de origem</td><td>Tem, em Shared</td></tr>
+      <tr><td>Por avaliar</td><td colspan="2">Custo, quem opera o cluster, formação da equipa, segurança, impacto nas aplicações que usam a IFXLib</td></tr>
+      <tr><td>Não testado</td><td colspan="2">Queda de um servidor, replicação, falhas de rede, grandes volumes, muitos dias seguidos</td></tr>
+    </table>
+  </section>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

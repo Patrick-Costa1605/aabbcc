@@ -435,6 +435,15 @@ public sealed class LabState : IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>Esquece os pedidos já feitos (o aquecimento), para não entrarem nas medidas.</summary>
+    public void ClearRequestStats()
+    {
+        Interlocked.Exchange(ref _reqOk, 0);
+        Interlocked.Exchange(ref _reqErrors, 0);
+        Interlocked.Exchange(ref _reqTimeouts, 0);
+        _results.Clear();
+    }
+
     public async Task StopRequestsAsync()
     {
         Task? task;

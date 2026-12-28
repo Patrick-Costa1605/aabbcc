@@ -31,6 +31,7 @@ public sealed class KafkaNative(IConfiguration config) : NativeLab
         {
             BootstrapServers = Bootstrap,
             MessageTimeoutMs = 10000,
+            LingerMs = 0,
         }).Build();
     }
 

@@ -15,35 +15,23 @@ dotnet run --project samples/Lab.Kafka.Web    # http://localhost:5090
 dotnet run --project samples/Lab.Pulsar.Web   # http://localhost:5091
 ```
 
-Cada uma tem o seu `appsettings.json`. `samples/Lab.Web.Common` tem os cenários e as páginas iguais nas duas.
+Cada uma tem uma página com seis cenários (mais dois extra): carregar em **Executar** e esperar pelo resultado.
+Os topics são criados automaticamente. `/dashboard.html`, em qualquer das duas, compara os últimos resultados
+(guardados em `%LOCALAPPDATA%\LabMensagens`). `samples/Lab.Web.Common` tem o código e as páginas comuns.
 
-Na primeira vez, em cada ambiente e plataforma, carregue em **Preparar topics** (ou corra o `setup` abaixo).
+No cenário 5 as máquinas foram escolhidas para ficarem equilibradas nas 3 partições do Kafka.
+
+Teste de carga na consola:
 
 ```
-dotnet run --project samples/Lab.Messaging.Cli -- setup --broker Pulsar --env Teste
 dotnet run --project samples/Lab.Messaging.Cli -- bench --broker Kafka --count 10000 --commit auto
 ```
-
-O ambiente de um `bench` escolhe-se com `--env`. Os topics `lab.bench` ficam criados no broker.
 
 ## Comportamento
 
 - Processamento com erro: 3 tentativas, depois a mensagem vai para o topic `<assunto>.dlq`. Só então é confirmada.
 - Grupo de subscritores novo: só recebe o que for publicado depois de estar ligado.
 - Serviço de pedidos novo: lê os pedidos anteriores ainda dentro do prazo (no Pulsar, há retenção de 60 min / 100 MB).
-
-## Página "Modos de leitura"
-
-Usa o cliente de cada plataforma diretamente, para mostrar o que as distingue.
-
-| | Kafka | Pulsar |
-|---|---|---|
-| Modos | Grupo com rebalance total (Range) ou incremental (CooperativeSticky) | Exclusive, Failover, Shared, Key_Shared |
-| Rejeitar uma mensagem | A partição volta atrás e espera: mantém a ordem | Só essa é reentregue; em Shared há ordem a perder |
-| Voltar atrás | Cada consumidor muda de posição nas partições | `seek` na subscrição |
-| Entrega adiada | Não existe | Só em Shared |
-
-Share groups do Kafka: a `Confluent.Kafka` 2.16.0 não tem consumidor para eles, por isso não estão demonstrados.
 
 ## Ler a comparação com cuidado
 
