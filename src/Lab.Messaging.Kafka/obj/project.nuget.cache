@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "dgSpecHash": "SGWxEsPak1I=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\PORCostaPat\\source\\kafka-pulsar-lab\\Lab.Messaging\\src\\Lab.Messaging.Kafka\\Lab.Messaging.Kafka.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\PORCostaPat\\.nuget\\packages\\confluent.kafka\\2.16.0\\confluent.kafka.2.16.0.nupkg.sha512",
+    "C:\\Users\\PORCostaPat\\.nuget\\packages\\librdkafka.redist\\2.16.0\\librdkafka.redist.2.16.0.nupkg.sha512"
+  ],
+  "logs": []
+}
