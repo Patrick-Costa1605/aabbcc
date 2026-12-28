@@ -53,6 +53,10 @@ function recent(events, pred, seconds) {
   return events.find((e) => pred(e) && (Date.now() - e.ms) / 1000 <= seconds);
 }
 
+function partitionsInfo(s, i) {
+  return s.broker === "Pulsar" ? "<span>Reparte por chave</span>" : `<span>Partições <b>${esc(i.partitions || "nenhuma")}</b></span>`;
+}
+
 const COMMIT_LABEL = { auto: "confirma a cada 5 s", mensagem: "confirma cada mensagem" };
 
 function legend(id, text, cls = "") {
@@ -69,6 +73,8 @@ function stat(label, value, cls = "", extra = "") {
 
 function render(s) {
   state = s;
+  document.title = `Laboratório de mensagens · ${s.broker}`;
+  $(".brand b").textContent = `Laboratório de mensagens · ${s.broker}`;
   const prod = s.env.toLowerCase() === "producao";
   $("#top").classList.toggle("prod", prod);
 
@@ -100,11 +106,14 @@ function renderPublisher(s) {
   t.textContent = p.running ? "Parar" : "Publicar";
   t.classList.toggle("stop", p.running);
 
-  let html = stat("Enviadas", p.sent, "", p.errors ? `${p.errors} falharam` : "");
+  let html = stat("Enviadas", p.sent, "", p.errors ? `${p.errors} falharam` : "") +
+    stat("Latência", p.latencyP50 == null ? "–" : `${p.latencyP50} ms`, "", p.latencyP95 == null ? "" : `95% até ${p.latencyP95} ms`) +
+    stat("Fila de erros", p.deadLettered, p.deadLettered ? "bad" : "");
   for (const [group, g] of Object.entries(p.groups)) {
     const all = g.received === p.sent && p.sent > 0;
+    const failed = g.failed ? ` · ${g.failed} na fila de erros` : "";
     const cls = g.duplicates > 0 ? "warn" : all ? "ok" : "";
-    const extra = `${all ? "todas · " : ""}${g.duplicates} repetida${g.duplicates === 1 ? "" : "s"}`;
+    const extra = `${all ? "todas · " : ""}${g.duplicates} repetida${g.duplicates === 1 ? "" : "s"}${failed}`;
     html += stat(GROUP_LABEL[group] || group, g.received, cls, extra);
   }
   $("#pub-stats").innerHTML = html;
@@ -117,9 +126,12 @@ function renderPublisher(s) {
         <div class="card-h"><b>${esc(i.name)}</b><span class="tag">${esc(GROUP_LABEL[i.group] || i.group)}</span>
           <button class="link" data-remove="${esc(i.name)}" title="Sai do grupo e avisa">Sair</button></div>
         <div class="role">instância da aplicação ${esc(GROUP_LABEL[i.group] || i.group)} · ${esc(COMMIT_LABEL[i.commitMode] || "")}</div>
-        <div class="meta"><span>Partições <b>${esc(i.partitions || "nenhuma")}</b></span><span>Recebidas <b>${i.count}</b></span>${i.duplicates ? `<span class="dup">Repetidas <b>${i.duplicates}</b></span>` : ""}</div>
+        <div class="meta">${partitionsInfo(s, i)}<span>Recebidas <b>${i.count}</b></span>${i.duplicates ? `<span class="dup">Repetidas <b>${i.duplicates}</b></span>` : ""}</div>
         <div class="last">${i.last.map((l) => `<div class="${l.endsWith("repetida") ? "dup" : ""}">${keyDot(l)}${esc(l)}</div>`).join("") || "<div>à espera de mensagens</div>"}</div>
-        <div class="controls"><button class="chip danger" data-crash="${esc(i.name)}">Desligar de repente</button></div>
+        <div class="controls">
+          <button class="chip ${i.failing ? "on" : ""}" data-fail="${esc(i.name)}" data-on="${!i.failing}">Falha a processar</button>
+          <button class="chip danger" data-crash="${esc(i.name)}">Desligar de repente</button>
+        </div>
       </div>`).join("");
 
   explainPublisher(s, subs);
@@ -138,6 +150,9 @@ function explainPublisher(s, subs) {
     return legend("#pub-legend", `${measure.who} ${measure.text}.${dupNote}`, redeliver ? "warn" : "ok");
   }
   if (crash) {
+    if (s.broker === "Pulsar") {
+      return legend("#pub-legend", `${crash.who} falhou. O Pulsar dá pela ligação caída e volta a entregar a outra instância o que não estava confirmado.`, "bad");
+    }
     return legend("#pub-legend", `${crash.who} falhou sem avisar. Durante cerca de 10 segundos o grupo não sabe e as partições dele ficam paradas; depois passam para outra instância.${redeliver ? " Como só confirmava a cada 5 s, o que tratou desde a última confirmação vai ser entregue de novo." : ""}`, "bad");
   }
   const left = recent(s.events, (e) => e.text === "saiu" && isSub(e.who), 8);
@@ -158,19 +173,19 @@ function explainPublisher(s, subs) {
 
   if (!p.running && p.sent > 0) {
     const groups = Object.entries(p.groups);
-    const missing = groups.filter(([, g]) => g.received < p.sent);
+    const missing = groups.filter(([, g]) => g.received + g.failed < p.sent);
     const dup = groups.filter(([, g]) => g.duplicates > 0);
     const label = ([name]) => GROUP_LABEL[name] || name;
     if (groups.length === 0) {
       return legend("#pub-legend", `Envio parado. ${p.sent} enviadas, mas nenhuma aplicação estava a ler.`);
     }
     if (missing.length) {
-      return legend("#pub-legend", `Envio parado. ${p.sent} enviadas. Ainda faltam mensagens em ${missing.map((m) => `${label(m)} (${p.sent - m[1].received})`).join(", ")}: espere alguns segundos ou veja se há partições sem instância.`, "bad");
+      return legend("#pub-legend", `Envio parado. ${p.sent} enviadas. Ainda faltam mensagens em ${missing.map((m) => `${label(m)} (${p.sent - m[1].received - m[1].failed})`).join(", ")}: espere alguns segundos ou veja se há partições sem instância.`, "bad");
     }
     if (dup.length) {
-      return legend("#pub-legend", `Envio parado. ${p.sent} enviadas e todas recebidas por cada aplicação: nenhuma perdida. ${dup.map((d) => `${label(d)} recebeu ${d[1].duplicates} repetida${d[1].duplicates === 1 ? "" : "s"}`).join("; ")}: mensagens já tratadas mas ainda não confirmadas quando a instância falhou. O Kafka garante entrega "pelo menos uma vez"; a aplicação reconhece-as pelo identificador da mensagem.`, "warn");
+      return legend("#pub-legend", `Envio parado. ${p.sent} enviadas e todas recebidas por cada aplicação: nenhuma perdida. ${dup.map((d) => `${label(d)} recebeu ${d[1].duplicates} repetida${d[1].duplicates === 1 ? "" : "s"}`).join("; ")}: mensagens já tratadas mas ainda não confirmadas quando a instância falhou. O ${s.broker} garante entrega "pelo menos uma vez"; a aplicação reconhece-as pelo identificador da mensagem.`, "warn");
     }
-    return legend("#pub-legend", `Envio parado. ${p.sent} enviadas e todas recebidas por cada aplicação: nenhuma perdida e nenhuma repetida neste teste.`, "ok");
+    return legend("#pub-legend", `Envio parado. ${p.sent} enviadas e todas recebidas ou na fila de erros: nenhuma perdida e nenhuma repetida neste teste.`, "ok");
   }
   legend("#pub-legend", p.running ? text : `${text} Carregue em Publicar.`);
 }
@@ -195,7 +210,7 @@ function renderRequests(s) {
         <div class="card-h"><b>${esc(i.name)}</b><span class="tag">${esc(GROUP_LABEL[i.group] || i.group)}</span>
           <button class="link" data-remove="${esc(i.name)}" title="Sai do grupo e avisa">Sair</button></div>
         <div class="role">instância que responde a pedidos de receita</div>
-        <div class="meta"><span>Partições <b>${esc(i.partitions || "nenhuma")}</b></span><span>Tratados <b>${i.count}</b></span>${i.errors ? `<span>Erros <b>${i.errors}</b></span>` : ""}</div>
+        <div class="meta">${partitionsInfo(s, i)}<span>Tratados <b>${i.count}</b></span>${i.errors ? `<span>Erros <b>${i.errors}</b></span>` : ""}</div>
         <div class="controls">
           ${[0, 1000, 4000].map((ms) => `<button class="chip ${i.delayMs === ms ? "on" : ""}" data-delay="${esc(i.name)}" data-ms="${ms}">${ms === 0 ? "Normal" : ms === 1000 ? "Lento 1 s" : "Muito lento 4 s"}</button>`).join("")}
           <button class="chip ${i.failing ? "on" : ""}" data-fail="${esc(i.name)}" data-on="${!i.failing}">Responde com erro</button>
@@ -217,6 +232,9 @@ function explainRequests(s, resps) {
   const timeout = segValue("#req-timeout");
   const crash = recent(s.events, (e) => e.text.startsWith("falha súbita") && e.who.startsWith("R"), 15);
   if (crash) {
+    if (state.broker === "Pulsar") {
+      return legend("#req-legend", `${crash.who} falhou. O Pulsar volta a entregar a outro serviço os pedidos que ainda não estavam confirmados.`, "bad");
+    }
     return legend("#req-legend", `${crash.who} falhou sem avisar. Até o grupo dar por isso (cerca de 10 segundos), os pedidos que lhe calham ficam sem resposta; depois outro serviço assume.`, "bad");
   }
   const left = recent(s.events, (e) => e.text === "saiu" && e.who.startsWith("R"), 8);
@@ -235,7 +253,7 @@ function explainRequests(s, resps) {
   const tooSlow = resps.filter((i) => i.delayMs >= timeout);
   const others = resps.filter((i) => i.delayMs < timeout && !i.failing);
   if (tooSlow.length) {
-    notes.push(`${names(tooSlow)} demora mais do que o tempo limite: os pedidos que lhe calham ficam sem resposta${others.length ? `, mesmo com ${names(others)} livre` : ""}. No Kafka, cada partição pertence a uma só instância.`);
+    notes.push(`${names(tooSlow)} demora mais do que o tempo limite: os pedidos que lhe calham ficam sem resposta${others.length ? `, mesmo com ${names(others)} livre` : ""}. Cada ${state.broker === "Pulsar" ? "chave" : "partição"} pertence a uma só instância.`);
   }
   const slow = resps.filter((i) => i.delayMs > 0 && i.delayMs < timeout);
   if (slow.length) {

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using Lab.Messaging;
-using Lab.Messaging.Kafka;
+using Lab.Messaging.Web;
 using Microsoft.Extensions.Configuration;
 
 // Lab.Messaging.Cli: corre um papel de cada vez (publicar, subscrever, pedir, responder) num dos ambientes.
@@ -23,18 +23,19 @@ var config = new ConfigurationBuilder()
     .Build();
 
 var env = config["env"] ?? "Teste";
-var bootstrap = config[$"Environments:{env}:BootstrapServers"];
-if (bootstrap is null)
+// --broker Kafka|Pulsar
+if (config["broker"] is { } chosen) config["Lab:Broker"] = chosen;
+var broker = LabBrokers.Create(config);
+if (!broker.Environments.Contains(env))
 {
     Console.Error.WriteLine($"Ambiente desconhecido: '{env}'. Use --env Teste ou --env Producao.");
     return 1;
 }
 
 var name = config["name"] ?? $"{command}-{Environment.ProcessId}";
-var inbox = config["Lab:InboxTopic"] ?? "lab.inbox";
+var inbox = broker.HasPartitions ? config["Lab:InboxTopic"] ?? "lab.inbox" : null;
 var stateSubject = config["Lab:StateSubject"] ?? "lab.maquinas.estado";
 var recipeSubject = config["Lab:RecipeSubject"] ?? "lab.receitas.pedido";
-var partitions = Int("Lab:Partitions", 3);
 var keys = (config["Lab:Keys"] ?? "WB-07,DA-01,TST-02").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
 using var cts = new CancellationTokenSource();
@@ -48,23 +49,23 @@ Banner();
 
 if (command == "setup")
 {
-    var created = await KafkaTopics.EnsureAsync(bootstrap, [(stateSubject, partitions), (recipeSubject, partitions), (inbox, partitions)]);
+    var topics = LabBrokers.Topics(stateSubject, recipeSubject, inbox);
+    var created = await broker.EnsureAsync(env, topics);
     Console.WriteLine(created.Count == 0 ? "Todos os topics já existiam." : $"Criados: {string.Join(", ", created)}");
-    foreach (var (topic, count) in KafkaTopics.Describe(bootstrap, [stateSubject, recipeSubject, inbox]))
+    foreach (var (topic, count) in await broker.DescribeAsync(env, topics))
     {
-        Console.WriteLine($"  {topic,-24} {count} partições");
+        Console.WriteLine($"  {topic,-28} {(broker.HasPartitions ? $"{count} partições" : count > 0 ? "existe" : "em falta")}");
     }
 
     return 0;
 }
 
-// Único ponto que conhece o Kafka. O resto do programa só usa IMessageBus.
-await using IMessageBus bus = new KafkaMessageBus(new KafkaBusOptions
+// O resto do programa só usa IMessageBus.
+// --commit auto: confirma em lote a cada 5 s; por omissão confirma cada mensagem.
+var periodic = config["commit"] == "auto";
+await using IMessageBus bus = broker.CreateBus(env, new BusSpec(name)
 {
-    BootstrapServers = bootstrap,
-    InboxTopic = inbox,
-    InstanceName = name,
-    StartFromEarliest = config["from"] == "inicio",
+    PeriodicAck = periodic,
     Log = message => Write(ConsoleColor.DarkGray, $"  {message}"),
 });
 
@@ -80,6 +81,9 @@ try
             break;
         case "respond":
             await RespondAsync(config["subject"] ?? recipeSubject, config["group"] ?? "receitas");
+            break;
+        case "bench":
+            await BenchAsync(config["subject"] ?? "lab.bench");
             break;
         case "request":
             await RequestAsync(config["subject"] ?? recipeSubject);
@@ -117,9 +121,9 @@ async Task PublishAsync(string subject)
             await bus.PublishAsync(subject, body, key, cts.Token);
             Console.WriteLine($"{Now()} enviado  {body}");
         }
-        catch (Confluent.Kafka.KafkaException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Write(ConsoleColor.Red, $"{Now()} FALHOU   {body}: {ex.Error.Reason}");
+            Write(ConsoleColor.Red, $"{Now()} FALHOU   {body}: {ex.Message}");
         }
 
         await Task.Delay(interval, cts.Token);
@@ -197,10 +201,10 @@ async Task RequestAsync(string subject)
                 timeouts++;
                 Write(ConsoleColor.Red, $"{Now()} {body,-16} SEM RESPOSTA {watch.ElapsedMilliseconds,5} ms  {ex.Message}");
             }
-            catch (Confluent.Kafka.KafkaException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 errors++;
-                Write(ConsoleColor.Red, $"{Now()} {body,-16} FALHOU AO ENVIAR: {ex.Error.Reason}");
+                Write(ConsoleColor.Red, $"{Now()} {body,-16} FALHOU AO ENVIAR: {ex.Message}");
             }
 
             await Task.Delay(interval, cts.Token);
@@ -210,6 +214,67 @@ async Task RequestAsync(string subject)
     {
         Console.WriteLine($"Resumo: {ok} OK, {errors} com erro, {timeouts} sem resposta.");
     }
+}
+
+// Carga simples e igual para as duas plataformas: N mensagens, um produtor, um consumidor.
+async Task BenchAsync(string subject)
+{
+    var count = Math.Max(1, Int("count", 10000));
+    var size = Math.Max(1, Int("size", 200));
+    var parallel = Math.Max(1, Int("parallel", 100));
+    await broker.EnsureAsync(env, [subject, subject + Delivery.DeadLetterSuffix]);
+
+    var run = Guid.NewGuid().ToString("N")[..8];
+    var latencies = new double[count];
+    var seen = new bool[count];
+    var received = 0;
+    var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var clock = Stopwatch.StartNew();
+
+    await using var subscription = bus.Subscribe(subject, $"bench-{run}", (message, _) =>
+    {
+        var parts = message.Body.Split('|');
+        if (parts[0] != run) return Task.CompletedTask;
+        var i = int.Parse(parts[1], CultureInfo.InvariantCulture);
+        if (i < 0) { ready.TrySetResult(); return Task.CompletedTask; }
+        if (!seen[i])
+        {
+            seen[i] = true;
+            latencies[i] = clock.Elapsed.TotalMilliseconds - double.Parse(parts[2], CultureInfo.InvariantCulture);
+            if (++received == count) done.TrySetResult();
+        }
+
+        return Task.CompletedTask;
+    });
+
+    // Espera que o consumidor esteja mesmo a ler antes de começar a medir.
+    for (var attempt = 0; !ready.Task.IsCompleted && attempt < 60; attempt++)
+    {
+        await bus.PublishAsync(subject, $"{run}|-1|0", "aquecimento", cts.Token);
+        await Task.WhenAny(ready.Task, Task.Delay(500, cts.Token));
+    }
+
+    await ready.Task.WaitAsync(TimeSpan.FromSeconds(5), cts.Token);
+
+    var filler = new string('x', size);
+    var start = clock.Elapsed.TotalSeconds;
+    await Parallel.ForEachAsync(Enumerable.Range(0, count),
+        new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = cts.Token },
+        async (i, ct) => await bus.PublishAsync(subject,
+            string.Create(CultureInfo.InvariantCulture, $"{run}|{i}|{clock.Elapsed.TotalMilliseconds}|{filler}"), $"k{i % 100}", ct));
+    var sentAt = clock.Elapsed.TotalSeconds - start;
+
+    try { await done.Task.WaitAsync(TimeSpan.FromSeconds(Int("timeout", 120)), cts.Token); }
+    catch (TimeoutException) { Write(ConsoleColor.Red, "Nem todas chegaram dentro do tempo limite."); }
+    var total = clock.Elapsed.TotalSeconds - start;
+
+    var sorted = latencies.Where((_, i) => seen[i]).OrderBy(x => x).ToArray();
+    double P(double q) => sorted.Length == 0 ? 0 : sorted[Math.Max(0, (int)Math.Ceiling(q * sorted.Length) - 1)];
+    Console.WriteLine($"{broker.Name} {env}: {count} mensagens de {size} bytes, {parallel} envios em paralelo, confirmação {(periodic ? "em lote (auto)" : "por mensagem")}");
+    Console.WriteLine($"  envio     {count / sentAt,10:0} msg/s");
+    Console.WriteLine($"  consumo   {sorted.Length / total,10:0} msg/s (recebidas {sorted.Length}, em falta {count - sorted.Length})");
+    Console.WriteLine($"  latência  p50 {P(0.50):0.0} ms   p95 {P(0.95):0.0} ms   p99 {P(0.99):0.0} ms");
 }
 
 async Task WaitForCtrlC()
@@ -229,7 +294,7 @@ int Int(string key, int fallback)
 void Banner()
 {
     var color = env.Equals("Producao", StringComparison.OrdinalIgnoreCase) ? ConsoleColor.Red : ConsoleColor.Cyan;
-    Write(color, $"=== {env.ToUpperInvariant()} ({bootstrap})  |  {command}  |  instância {name} ===");
+    Write(color, $"=== {env.ToUpperInvariant()} | {broker.Name} {broker.Address(env)}  |  {command}  |  instância {name} ===");
 }
 
 static string Now() => DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
@@ -245,12 +310,13 @@ static void Write(ConsoleColor color, string text)
 static void Usage()
 {
     Console.WriteLine("""
-        Uso: dotnet run -- <comando> [--env Teste|Producao] [opções]
+        Uso: dotnet run -- <comando> [--broker Kafka|Pulsar] [--env Teste|Producao] [opções]
 
           setup                               cria os topics no ambiente
           publish   [--interval 1000] [--count 0]               publica o estado das máquinas
           subscribe [--group painel]                            recebe o estado das máquinas
           respond   [--group receitas] [--delay 0]              responde a pedidos de receita
+          bench     [--count 10000] [--size 200] [--parallel 100] [--commit auto]   mede débito e latência
           request   [--count 10] [--interval 1000] [--timeout 5000] [--invalid-every 0]
 
         Opções comuns: --name <instância>  --subject <topic>  --from inicio

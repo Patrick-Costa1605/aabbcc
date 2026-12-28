@@ -28,6 +28,46 @@ public interface IMessageBus : IAsyncDisposable
     ISubscription Respond(string subject, string group, Func<Envelope, CancellationToken, Task<Reply>> handler);
 }
 
+/// <summary>Só para laboratório: acrescenta a simulação de falha súbita.</summary>
+public interface ILabBus : IMessageBus
+{
+    /// <summary>Pára sem confirmar nem sair de forma ordenada, como um processo que morre.</summary>
+    Task AbandonAsync();
+}
+
+/// <summary>
+/// Regra comum às plataformas quando o processamento falha: tentar algumas vezes e, se continuar
+/// a falhar, guardar a mensagem na fila de erros (assunto + ".dlq"). Só depois é confirmada.
+/// </summary>
+public static class Delivery
+{
+    public const string DeadLetterSuffix = ".dlq";
+
+    /// <summary>Devolve null se correu bem, ou a última exceção se esgotou as tentativas.</summary>
+    public static async Task<Exception?> TryAsync(Func<Task> process, int maxAttempts, TimeSpan delay,
+        Action<int, Exception> onFailure, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await process();
+                return null;
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                onFailure(attempt, ex);
+                if (attempt >= maxAttempts)
+                {
+                    return ex;
+                }
+            }
+
+            await Task.Delay(delay, ct);
+        }
+    }
+}
+
 /// <summary>Subscrição ativa. Ao fazer Dispose, sai do grupo de forma ordenada.</summary>
 public interface ISubscription : IAsyncDisposable
 {
@@ -77,4 +117,6 @@ public static class MessageHeaders
     public const string CorrelationId = "correlation-id";
     public const string Status = "status";
     public const string ExpiresAt = "expires-at";
+    public const string DeadLetterError = "dlq-error";
+    public const string DeadLetterGroup = "dlq-group";
 }

@@ -62,10 +62,11 @@
     <section class="panel">
       <h2>Como ler</h2>
       <ul class="howto">
-        <li><i class="k grupo"></i><b>Saída ordenada (Sair):</b> a instância confirma o que tratou e avisa o grupo; as partições passam logo.</li>
-        <li><i class="k falha"></i><b>Falha súbita:</b> ninguém é avisado; o grupo só reage ao fim do <code>session.timeout.ms</code> (10 s).</li>
-        <li><i class="k repetida"></i><b>Repetida:</b> mensagem tratada mas ainda não confirmada quando a instância falhou; o Kafka entrega-a de novo. Garantia "pelo menos uma vez".</li>
-        <li><i class="k medida"></i><b>Confirma a cada 5 s</b> é o padrão do Kafka (<code>enable.auto.commit</code>). <b>Confirma cada mensagem</b> reduz a janela, mas não a elimina.</li>
+        <li><i class="k grupo"></i><b>Saída ordenada (Sair):</b> a instância confirma o que tratou e avisa; o trabalho passa para outra.</li>
+        <li><i class="k falha"></i><b>Falha súbita:</b> o Kafka só reage ao fim do <code>session.timeout.ms</code> (10 s); o Pulsar reage quando a ligação cai.</li>
+        <li><i class="k repetida"></i><b>Repetida:</b> mensagem tratada mas ainda não confirmada quando a instância falhou. Garantia "pelo menos uma vez".</li>
+        <li><i class="k erro"></i><b>Fila de erros:</b> depois de 3 tentativas falhadas, a mensagem é guardada no topic <code>.dlq</code>.</li>
+        <li><i class="k medida"></i><b>Confirma cada mensagem</b> reduz a janela de repetidas, mas não a elimina.</li>
       </ul>
     </section>
   </aside>

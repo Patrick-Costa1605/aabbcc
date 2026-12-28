@@ -31,6 +31,15 @@ public sealed class KafkaBusOptions
     /// <summary>Tempo máximo para entregar uma mensagem ao Kafka antes de dar erro.</summary>
     public int MessageTimeoutMs { get; set; } = 10000;
 
+    /// <summary>Tentativas de processamento antes de a mensagem ir para a fila de erros.</summary>
+    public int MaxAttempts { get; set; } = 3;
+
+    /// <summary>Espera entre tentativas. Enquanto dura, a partição fica parada (mantém a ordem).</summary>
+    public int RetryDelayMs { get; set; } = 500;
+
+    /// <summary>Chamado quando uma mensagem é guardada na fila de erros (grupo, mensagem, erro).</summary>
+    public Action<string, Envelope, string>? DeadLettered { get; set; }
+
     /// <summary>Destino dos logs internos (atribuições de partições, erros). Opcional.</summary>
     public Action<string>? Log { get; set; }
 

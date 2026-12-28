@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using Lab.Messaging.Kafka;
 
 namespace Lab.Messaging.Web;
 
@@ -14,11 +13,10 @@ public sealed class LabState : IAsyncDisposable
     private const int MaxInstances = 8;
     private static readonly string[] States = ["A produzir", "A produzir", "Parado", "A produzir", "Em manutenção"];
 
-    private readonly Dictionary<string, string> _environments;
-    private readonly string _inbox;
+    private readonly ILabBroker _broker;
+    private readonly IReadOnlyList<string> _expectedTopics;
     private readonly string _stateSubject;
     private readonly string _recipeSubject;
-    private readonly int _partitions;
     private readonly string[] _keys;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -27,14 +25,19 @@ public sealed class LabState : IAsyncDisposable
     private readonly Ring<EventDto> _events = new(5000);   // histórico da sessão (página Atividade)
     private readonly Ring<MeasureDto> _measures = new(200);
     private readonly ConcurrentDictionary<string, Handover> _handovers = new();
+    private readonly ConcurrentDictionary<string, KeyHandover> _keyHandovers = new();
     private long _eventId;
     private volatile string _commitMode = "auto";           // "auto" (padrão do Kafka) ou "mensagem"
     private readonly Ring<RequestDto> _results = new(60);
+    private readonly Ring<double> _latencies = new(1000);   // publicação -> processamento, em ms
+    private long _deadLettered;
+    private DateTimeOffset _sessionStart = DateTimeOffset.UtcNow;
+    private readonly ConcurrentDictionary<string, long> _groupFailed = new();
     private readonly CancellationTokenSource _life = new();
 
     // Publicação
     private readonly object _pubLock = new();
-    private IMessageBus? _publisherBus;
+    private ILabBus? _publisherBus;
     private CancellationTokenSource? _publishCts;
     private Task? _publishTask;
     private volatile int _publishInterval = 500;
@@ -48,7 +51,7 @@ public sealed class LabState : IAsyncDisposable
 
     // Pedido-resposta
     private readonly object _reqLock = new();
-    private IMessageBus? _requesterBus;
+    private ILabBus? _requesterBus;
     private CancellationTokenSource? _requestCts;
     private Task? _requestTask;
     private long _lot;
@@ -62,28 +65,26 @@ public sealed class LabState : IAsyncDisposable
 
     public LabState(IConfiguration config)
     {
-        _environments = config.GetSection("Environments").GetChildren()
-            .Where(c => c["BootstrapServers"] is not null)
-            .ToDictionary(c => c.Key, c => c["BootstrapServers"]!, StringComparer.OrdinalIgnoreCase);
-        _inbox = config["Lab:InboxTopic"] ?? "lab.inbox";
+        _broker = LabBrokers.Create(config);
         _stateSubject = config["Lab:StateSubject"] ?? "lab.maquinas.estado";
         _recipeSubject = config["Lab:RecipeSubject"] ?? "lab.receitas.pedido";
-        _partitions = int.TryParse(config["Lab:Partitions"], out var p) ? p : 3;
         _keys = (config["Lab:Keys"] ?? "WB-07,DA-01,TST-02")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        Env = _environments.ContainsKey("Teste") ? "Teste" : _environments.Keys.First();
+        _expectedTopics = LabBrokers.Topics(_stateSubject, _recipeSubject,
+            _broker.HasPartitions ? config["Lab:InboxTopic"] ?? "lab.inbox" : null);
+        Env = _broker.Environments.Contains("Teste") ? "Teste" : _broker.Environments[0];
         _ = Task.Run(() => HealthLoopAsync(_life.Token));
     }
 
     public string Env { get; private set; }
 
-    private string Bootstrap => _environments[Env];
+    private string Bootstrap => _broker.Address(Env);
 
     // ------------------------------------------------------------------ ambiente
 
     public async Task SetEnvAsync(string env)
     {
-        var match = _environments.Keys.FirstOrDefault(k => k.Equals(env, StringComparison.OrdinalIgnoreCase))
+        var match = _broker.Environments.FirstOrDefault(k => k.Equals(env, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"Ambiente desconhecido: {env}");
         if (match == Env)
         {
@@ -100,10 +101,9 @@ public sealed class LabState : IAsyncDisposable
 
     public async Task SetupAsync()
     {
-        var created = await KafkaTopics.EnsureAsync(Bootstrap,
-            [(_stateSubject, _partitions), (_recipeSubject, _partitions), (_inbox, _partitions)]);
+        var created = await _broker.EnsureAsync(Env, _expectedTopics);
         AddEvent("Lab", created.Count == 0 ? "os topics já existiam" : $"topics criados: {string.Join(", ", created)}");
-        RefreshTopics();
+        await RefreshTopicsAsync();
     }
 
     public async Task ResetAsync()
@@ -123,7 +123,24 @@ public sealed class LabState : IAsyncDisposable
             var instance = NewInstance("subscritor", group, _commitMode);
             instance.Subscription = instance.Bus.Subscribe(_stateSubject, instance.Group, (message, _) =>
             {
+                // Sobras de uma sessão anterior que o grupo ainda não tinha confirmado: confirma sem contar.
+                if (message.Timestamp < _sessionStart)
+                {
+                    return Task.CompletedTask;
+                }
+
+                if (instance.Failing)
+                {
+                    Interlocked.Increment(ref instance.Errors);
+                    throw new InvalidOperationException("base de dados indisponível (simulado)");
+                }
+
                 Interlocked.Increment(ref instance.Count);
+                if (!_broker.HasPartitions && message.Key is not null)
+                {
+                    instance.Keys.TryAdd(message.Key, 0);
+                    CheckKeyHandover(instance.Name, instance.Group, message.Key);
+                }
                 // Cada mensagem tem um identificador (msg-id): é assim que a aplicação reconhece
                 // uma mensagem que já tinha tratado e que o Kafka voltou a entregar.
                 var id = message.Header(MessageHeaders.MessageId) ?? Guid.NewGuid().ToString("N");
@@ -131,6 +148,7 @@ public sealed class LabState : IAsyncDisposable
                 if (_seen.TryAdd(key, instance.Name))
                 {
                     _groupReceived.AddOrUpdate(instance.Group, 1, (_, v) => v + 1);
+                    _latencies.Add((DateTimeOffset.UtcNow - message.Timestamp).TotalMilliseconds);
                     instance.Last.Add($"{message.Body}  ·  {message.Source}");
                 }
                 else
@@ -217,19 +235,15 @@ public sealed class LabState : IAsyncDisposable
 
         StartHandover(instance, "falha");
         AddEvent(name, "falha súbita: parou sem avisar o grupo", "falha");
-        if (instance.Bus is KafkaMessageBus kafka)
-        {
-            await kafka.AbandonAsync();
-        }
-        else
-        {
-            await DisposeInstanceAsync(instance);
-        }
+        await instance.Bus.AbandonAsync();
 
         var note = instance.Kind == "subscritor" && instance.CommitMode == "auto"
             ? " As mensagens que tratou desde a última confirmação automática vão ser entregues de novo."
             : "";
-        AddEvent("Lab", $"o grupo {instance.Group} só dá pela falha de {name} ao fim de cerca de 10 s (session.timeout.ms).{note}", "falha");
+        var detection = _broker.HasPartitions
+            ? $"o grupo {instance.Group} só dá pela falha de {name} ao fim de cerca de 10 s (session.timeout.ms)."
+            : $"o Pulsar dá pela ligação caída de {name} e volta a entregar ao grupo {instance.Group}.";
+        AddEvent("Lab", detection + note, "falha");
     }
 
     public Task SetCommitMode(string mode)
@@ -245,7 +259,7 @@ public sealed class LabState : IAsyncDisposable
         var snapshot = Snapshot();
         var events = _events.Snapshot().Where(e => e.Id > after).Reverse().ToArray();
         return new ActivityDto(Env, Bootstrap, _commitMode, Interlocked.Read(ref _eventId), events,
-            _measures.Snapshot().Reverse().ToArray(), snapshot.Publisher, snapshot.Requests with { Last = [] });
+            _measures.Snapshot().Reverse().ToArray(), snapshot.Publisher, snapshot.Requests with { Last = [] }, _broker.Name);
     }
 
     public Task SetDelay(string name, int ms)
@@ -448,22 +462,28 @@ public sealed class LabState : IAsyncDisposable
             .Union(_instances.Values.Where(i => i.Kind == "subscritor").Select(i => i.Group))
             .Distinct()
             .OrderBy(g => g)
-            .ToDictionary(g => g, g => new GroupDto(_groupReceived.GetValueOrDefault(g), _groupDuplicates.GetValueOrDefault(g)));
+            .ToDictionary(g => g, g => new GroupDto(_groupReceived.GetValueOrDefault(g), _groupDuplicates.GetValueOrDefault(g), _groupFailed.GetValueOrDefault(g)));
+
+        var latencies = _latencies.Snapshot().OrderBy(x => x).ToArray();
+        double? Latency(double q) => latencies.Length == 0 ? null
+            : Math.Round(latencies[Math.Min(latencies.Length - 1, (int)Math.Ceiling(q * latencies.Length) - 1)], 1);
 
         return new StateDto(
             Env,
             Bootstrap,
-            _environments.Keys.ToArray(),
+            _broker.Environments.ToArray(),
             _connected == 0 ? null : _connected == 1,
             _topics,
-            new PubDto(_publishTask is { IsCompleted: false }, _publishInterval, Interlocked.Read(ref _sent), Interlocked.Read(ref _sendErrors), groups, _commitMode),
+            new PubDto(_publishTask is { IsCompleted: false }, _publishInterval, Interlocked.Read(ref _sent), Interlocked.Read(ref _sendErrors), groups, _commitMode,
+                Latency(0.5), Latency(0.95), Interlocked.Read(ref _deadLettered)),
             new ReqDto(_requestTask is { IsCompleted: false }, Interlocked.Read(ref _reqOk), Interlocked.Read(ref _reqErrors),
                 Interlocked.Read(ref _reqTimeouts), Percentile(0.5), Percentile(0.95), _results.Snapshot().Take(12).ToArray()),
             _instances.Values.OrderBy(i => i.Name, StringComparer.Ordinal).Select(i => new InstanceDto(
                 i.Name, i.Kind, i.Group, i.Partitions, Interlocked.Read(ref i.Count), Interlocked.Read(ref i.Errors),
                 i.DelayMs, i.Failing, i.Last.Snapshot().Take(4).ToArray(), Interlocked.Read(ref i.Duplicates), i.CommitMode)).ToArray(),
             _events.Snapshot().Take(30).ToArray(),
-            _measures.Snapshot().Take(5).ToArray());
+            _measures.Snapshot().Take(5).ToArray(),
+            _broker.Name);
     }
 
     public async ValueTask DisposeAsync()
@@ -514,6 +534,17 @@ public sealed class LabState : IAsyncDisposable
         var partitions = instance.Partitions.Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => int.TryParse(p, out var n) ? n : -1).Where(n => n >= 0).ToHashSet();
         var others = _instances.Values.Any(i => i.Group == instance.Group && i.Name != instance.Name);
+        if (!_broker.HasPartitions)
+        {
+            var keys = instance.Keys.Keys.ToHashSet(StringComparer.Ordinal);
+            if (keys.Count > 0 && others)
+            {
+                _keyHandovers[instance.Group] = new KeyHandover(instance.Name, reason, NowMs(), keys);
+            }
+
+            return;
+        }
+
         if (partitions.Count == 0 || !others)
         {
             return; // sem partições ou sem ninguém para as assumir: não há nada a medir
@@ -541,28 +572,38 @@ public sealed class LabState : IAsyncDisposable
         AddEvent(name, $"assumiu as partições {Format(taken)} de {h.From} {text} s depois da {h.Reason}", "medida");
     }
 
-    private KafkaMessageBus NewBus(string name, Action<IReadOnlyList<int>>? assigned = null, Action<IReadOnlyList<int>>? revoked = null, string commitMode = "mensagem")
-        => new(new KafkaBusOptions
+    // Pulsar não tem partições aqui: mede-se até outra instância receber uma chave de quem saiu.
+    private void CheckKeyHandover(string name, string group, string key)
+    {
+        if (!_keyHandovers.TryGetValue(group, out var h) || h.From == name || !h.Keys.Contains(key)
+            || !_keyHandovers.TryRemove(group, out _))
         {
-            BootstrapServers = Bootstrap,
-            InboxTopic = _inbox,
-            InstanceName = name,
-            CommitMode = commitMode == "auto" ? CommitMode.Periodic : CommitMode.PerMessage,
-            AutoCommitIntervalMs = 5000,
-            Log = message =>
+            return;
+        }
+
+        var seconds = (NowMs() - h.StartedMs) / 1000.0;
+        var text = seconds.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
+        _measures.Add(new MeasureDto(Now(), Env, group, h.From, h.Reason, name, $"chave {key}", Math.Round(seconds, 1)));
+        AddEvent(name, $"assumiu a chave {key} de {h.From} {text} s depois da {h.Reason}", "medida");
+    }
+
+    private ILabBus NewBus(string name, Action<IReadOnlyList<int>>? assigned = null, Action<IReadOnlyList<int>>? revoked = null, string commitMode = "mensagem")
+        => _broker.CreateBus(Env, new BusSpec(name)
+        {
+            PeriodicAck = commitMode == "auto",
+            Log = message => AddEvent(name, message),
+            DeadLettered = (group, message, error) =>
             {
-                if (!message.Contains("partições atribuídas", StringComparison.Ordinal)
-                    && !message.Contains("partições retiradas", StringComparison.Ordinal))
-                {
-                    AddEvent(name, message);
-                }
+                Interlocked.Increment(ref _deadLettered);
+                _groupFailed.AddOrUpdate(group, 1, (_, v) => v + 1);
+                AddEvent(name, $"{message.Body} guardada na fila de erros do grupo {group}: {error}", "erro");
             },
-            PartitionsAssigned = (_, list) =>
+            Assigned = list =>
             {
                 assigned?.Invoke(list);
                 AddEvent(name, $"partições atribuídas: {Format(list)}");
             },
-            PartitionsRevoked = (_, list) =>
+            Revoked = list =>
             {
                 revoked?.Invoke(list);
                 AddEvent(name, $"partições retiradas: {Format(list)}");
@@ -631,6 +672,11 @@ public sealed class LabState : IAsyncDisposable
         _groupDuplicates = new();
         _seen = new();
         _handovers.Clear();
+        _keyHandovers.Clear();
+        _latencies.Clear();
+        Interlocked.Exchange(ref _deadLettered, 0);
+        _groupFailed.Clear();
+        _sessionStart = DateTimeOffset.UtcNow;
         _nameCounters.Clear();
         _results.Clear();
     }
@@ -639,16 +685,19 @@ public sealed class LabState : IAsyncDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            RefreshTopics();
+            await RefreshTopicsAsync();
             try { await Task.Delay(5000, ct); } catch (OperationCanceledException) { break; }
         }
     }
 
-    private void RefreshTopics()
+    private async Task RefreshTopicsAsync()
     {
         try
         {
-            _topics = new Dictionary<string, int>(KafkaTopics.Describe(Bootstrap, [_stateSubject, _recipeSubject, _inbox]));
+            var env = Env;
+            var topics = await _broker.DescribeAsync(env, _expectedTopics);
+            if (env != Env) return; // o ambiente mudou entretanto
+            _topics = topics;
             _connected = 1;
         }
         catch (Exception)
@@ -699,12 +748,17 @@ public sealed class LabState : IAsyncDisposable
 /// <summary>Instância que saiu ou falhou e cujas partições ainda não foram assumidas por outra.</summary>
 internal sealed record Handover(string From, string Reason, long StartedMs, HashSet<int> Partitions);
 
+internal sealed record KeyHandover(string From, string Reason, long StartedMs, HashSet<string> Keys);
+
 /// <summary>Uma instância simulada (como uma aplicação separada), com o seu próprio bus.</summary>
-public sealed class Instance(string name, string kind, string group, IMessageBus bus)
+public sealed class Instance(string name, string kind, string group, ILabBus bus)
 {
     public long Count;
     public long Errors;
     public long Duplicates;
+
+    /// <summary>Chaves que esta instância já tratou (só usado em Pulsar).</summary>
+    public ConcurrentDictionary<string, byte> Keys { get; } = new();
 
     /// <summary>"auto" (confirmação automática a cada 5 s) ou "mensagem" (depois de cada mensagem).</summary>
     public string CommitMode { get; init; } = "mensagem";
@@ -712,7 +766,7 @@ public sealed class Instance(string name, string kind, string group, IMessageBus
     public string Name { get; } = name;
     public string Kind { get; } = kind;
     public string Group { get; } = group;
-    public IMessageBus Bus { get; } = bus;
+    public ILabBus Bus { get; } = bus;
     public ISubscription? Subscription { get; set; }
     public volatile string Partitions = "";
     public volatile int DelayMs;
@@ -766,11 +820,13 @@ public sealed record StateDto(
     ReqDto Requests,
     InstanceDto[] Instances,
     EventDto[] Events,
-    MeasureDto[] Measures);
+    MeasureDto[] Measures,
+    string Broker);
 
-public sealed record PubDto(bool Running, int IntervalMs, long Sent, long Errors, Dictionary<string, GroupDto> Groups, string CommitMode);
+public sealed record PubDto(bool Running, int IntervalMs, long Sent, long Errors, Dictionary<string, GroupDto> Groups, string CommitMode,
+    double? LatencyP50, double? LatencyP95, long DeadLettered);
 
-public sealed record GroupDto(long Received, long Duplicates);
+public sealed record GroupDto(long Received, long Duplicates, long Failed);
 
 public sealed record ReqDto(bool Running, long Ok, long Errors, long Timeouts, int? P50, int? P95, RequestDto[] Last);
 
@@ -787,4 +843,5 @@ public sealed record EventDto(long Id, string Time, long Ms, string Env, string 
 public sealed record MeasureDto(string Time, string Env, string Group, string From, string Reason, string To, string Partitions, double Seconds);
 
 public sealed record ActivityDto(
-    string Env, string Bootstrap, string CommitMode, long LastId, EventDto[] Events, MeasureDto[] Measures, PubDto Publisher, ReqDto Requests);
+    string Env, string Bootstrap, string CommitMode, long LastId, EventDto[] Events, MeasureDto[] Measures, PubDto Publisher, ReqDto Requests,
+    string Broker);

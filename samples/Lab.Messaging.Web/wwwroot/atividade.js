@@ -8,7 +8,7 @@ const KIND_LABEL = {
   lab: "Laboratório", envio: "Envio", grupo: "Grupo", falha: "Falha", medida: "Tempo",
   repetida: "Repetida", erro: "Erro", instancia: "Instância",
 };
-const COMMIT_LABEL = { auto: "confirma a cada 5 s (padrão do Kafka)", mensagem: "confirma cada mensagem" };
+const COMMIT_LABEL = { auto: "confirma a cada 5 s", mensagem: "confirma cada mensagem" };
 const MAX_EVENTS = 5000;
 
 let events = [];      // do mais antigo para o mais recente
@@ -129,10 +129,13 @@ function renderSummary() {
   $("#summary").innerHTML = `
     <div class="kv"><span>Ambiente</span><b>${esc(envName(data.env))} (${esc(data.bootstrap)})</b></div>
     <div class="kv"><span>Novas instâncias de leitura</span><b>${esc(COMMIT_LABEL[data.commitMode] || data.commitMode)}</b></div>
+    <div class="kv"><span>Plataforma</span><b>${esc(data.broker)}</b></div>
     <div class="kv"><span>Mensagens enviadas</span><b>${p.sent}</b></div>
+    <div class="kv"><span>Latência (mediana / 95%)</span><b>${p.latencyP50 ?? "–"} / ${p.latencyP95 ?? "–"} ms</b></div>
+    <div class="kv"><span>Fila de erros</span><b>${p.deadLettered}</b></div>
     ${groups.map(([g, x]) => `
       <div class="kv"><span>${esc(GROUP_LABEL[g] || g)}</span>
-        <b>${x.received} recebidas · <em class="${x.duplicates ? "warn" : ""}">${x.duplicates} repetidas</em>${x.received < p.sent ? ` · <em class="bad">faltam ${p.sent - x.received}</em>` : ""}</b></div>`).join("")}
+        <b>${x.received} recebidas · <em class="${x.duplicates ? "warn" : ""}">${x.duplicates} repetidas</em>${x.failed ? ` · <em class="bad">${x.failed} na fila de erros</em>` : ""}${x.received + x.failed < p.sent ? ` · <em class="bad">faltam ${p.sent - x.received - x.failed}</em>` : ""}</b></div>`).join("")}
     <div class="kv"><span>Pedidos</span><b>${q.ok} com resposta · ${q.errors} com erro · ${q.timeouts} sem resposta</b></div>
     <p class="hint">Os contadores voltam a zero com Repor; o histórico de atividade mantém-se.</p>`;
 }
@@ -148,7 +151,7 @@ function save() {
   const p = data.publisher;
   const q = data.requests;
   const lines = [
-    "Laboratório de mensagens · registo de atividade",
+    `Laboratório de mensagens (${data.broker}) · registo de atividade`,
     `Guardado em: ${now.toLocaleString("pt-PT")}`,
     `Ambiente atual: ${envName(data.env)} (${data.bootstrap})`,
     `Novas instâncias de leitura: ${COMMIT_LABEL[data.commitMode] || data.commitMode}`,
@@ -156,8 +159,11 @@ function save() {
     "== Resumo (desde o último Repor) ==",
     `Mensagens enviadas: ${p.sent}${p.errors ? ` (${p.errors} falharam)` : ""}`,
     ...Object.entries(p.groups).map(([g, x]) =>
-      `${GROUP_LABEL[g] || g}: ${x.received} recebidas, ${x.duplicates} repetidas${x.received < p.sent ? `, faltam ${p.sent - x.received}` : ""}`),
+      `${GROUP_LABEL[g] || g}: ${x.received} recebidas, ${x.duplicates} repetidas${x.failed ? `, ${x.failed} na fila de erros` : ""}${x.received + x.failed < p.sent ? `, faltam ${p.sent - x.received - x.failed}` : ""}`),
     `Pedidos: ${q.ok} com resposta, ${q.errors} com erro, ${q.timeouts} sem resposta`,
+    `Latência publicação (mediana / 95%): ${p.latencyP50 ?? "–"} / ${p.latencyP95 ?? "–"} ms`,
+    `Latência pedido-resposta (mediana / 95%): ${q.p50 ?? "–"} / ${q.p95 ?? "–"} ms`,
+    `Fila de erros: ${p.deadLettered}`,
     "",
     "== Tempo até outra instância assumir ==",
     ...(data.measures.length
@@ -170,7 +176,7 @@ function save() {
   const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `atividade_${data.env}_${stamp}.txt`;
+  a.download = `atividade_${data.broker}_${data.env}_${stamp}.txt`;
   document.body.appendChild(a);
   a.click();
   a.remove();

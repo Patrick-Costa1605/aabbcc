@@ -8,13 +8,19 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="11.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.CommandLine" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Lab.Messaging\Lab.Messaging.csproj" />
     <ProjectReference Include="..\..\src\Lab.Messaging.Kafka\Lab.Messaging.Kafka.csproj" />
+    <ProjectReference Include="..\..\src\Lab.Messaging.Pulsar\Lab.Messaging.Pulsar.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- A escolha da plataforma é a mesma da interface: um só ficheiro, partilhado. -->
+    <Compile Include="..\Lab.Messaging.Web\Brokers.cs" Link="Brokers.cs" />
   </ItemGroup>
 
   <ItemGroup>

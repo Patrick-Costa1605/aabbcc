@@ -3,10 +3,31 @@ using Lab.Messaging.Web;
 var builder = WebApplication.CreateBuilder(args);
 
 // Só localhost: a interface não fica acessível a partir da rede.
-builder.WebHost.UseUrls("http://localhost:5090");
+var pulsar = string.Equals(builder.Configuration["Lab:Broker"], "Pulsar", StringComparison.OrdinalIgnoreCase);
+var url = pulsar ? "http://localhost:5091" : "http://localhost:5090"; // portas diferentes: as duas lado a lado
+builder.WebHost.UseUrls(url);
 builder.Services.AddSingleton<LabState>();
 
 var app = builder.Build();
+// Ouvir só em localhost não chega: um site aberto no browser também consegue enviar pedidos para aqui.
+app.Use(async (context, next) =>
+{
+    var request = context.Request;
+    var origin = request.Headers.Origin.ToString();
+    var localHost = request.Host.Host is "localhost" or "127.0.0.1";
+    var foreign = !HttpMethods.IsGet(request.Method) && origin.Length > 0 && origin != $"{request.Scheme}://{request.Host}";
+    if (!localHost || foreign)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+
+    await next();
+});
+
+// Uma ação de cada vez: mudar de ambiente ou repor não se cruza com publicar ou juntar instâncias.
+var actions = new SemaphoreSlim(1, 1);
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -32,11 +53,12 @@ api.MapPost("/publisher/once", (LabState s) => Do(s.PublishOnceAsync));
 api.MapPost("/requests", (RequestBatch batch, LabState s) => Do(() => s.StartRequests(batch)));
 api.MapPost("/requests/stop", (LabState s) => Do(s.StopRequestsAsync));
 
-Console.WriteLine("Lab.Messaging.Web: http://localhost:5090  (Ctrl+C para sair)");
+Console.WriteLine($"Lab.Messaging.Web ({(pulsar ? "Pulsar" : "Kafka")}): {url}  (Ctrl+C para sair)");
 app.Run();
 
-static async Task<IResult> Do(Func<Task> action)
+async Task<IResult> Do(Func<Task> action)
 {
+    await actions.WaitAsync();
     try
     {
         await action();
@@ -45,5 +67,9 @@ static async Task<IResult> Do(Func<Task> action)
     catch (Exception ex)
     {
         return Results.BadRequest(new { error = ex.Message });
+    }
+    finally
+    {
+        actions.Release();
     }
 }

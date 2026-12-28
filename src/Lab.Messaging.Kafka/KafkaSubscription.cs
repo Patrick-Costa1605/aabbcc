@@ -10,6 +10,9 @@ internal sealed class KafkaSubscription : ISubscription
     private readonly Action<string> _log;
     private readonly Task _loop;
     private readonly bool _periodic;
+    private readonly int _maxAttempts;
+    private readonly TimeSpan _retryDelay;
+    private readonly Func<Envelope, Exception, CancellationToken, Task> _deadLetter;
     private int _disposed;
 
     public KafkaSubscription(
@@ -19,6 +22,9 @@ internal sealed class KafkaSubscription : ISubscription
         Func<Envelope, CancellationToken, Task> process,
         Action<string> log,
         bool periodicCommit,
+        int maxAttempts,
+        TimeSpan retryDelay,
+        Func<Envelope, Exception, CancellationToken, Task> deadLetter,
         CancellationToken busToken)
     {
         Subject = subject;
@@ -26,6 +32,9 @@ internal sealed class KafkaSubscription : ISubscription
         _consumer = consumer;
         _log = log;
         _periodic = periodicCommit;
+        _maxAttempts = maxAttempts;
+        _retryDelay = retryDelay;
+        _deadLetter = deadLetter;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(busToken);
         _loop = Task.Factory.StartNew(
             () => RunAsync(process, _cts.Token),
@@ -70,16 +79,29 @@ internal sealed class KafkaSubscription : ISubscription
 
             try
             {
-                await process(KafkaMessageBus.ToEnvelope(result), ct);
+                var envelope = KafkaMessageBus.ToEnvelope(result);
+                var error = await Delivery.TryAsync(() => process(envelope, ct), _maxAttempts, _retryDelay,
+                    (attempt, ex) => _log($"[{Group}] erro ao processar {envelope.Source} (tentativa {attempt}/{_maxAttempts}): {ex.Message}"),
+                    ct);
+
+                // Sem a cópia na fila de erros guardada, não se confirma: a mensagem perdia-se.
+                while (error is not null)
+                {
+                    try
+                    {
+                        await _deadLetter(envelope, error, ct);
+                        break;
+                    }
+                    catch (KafkaException ex)
+                    {
+                        _log($"[{Group}] falhou o envio para a fila de erros (os topics .dlq existem?): {ex.Error.Reason}");
+                        await Task.Delay(2000, ct);
+                    }
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break; // sem commit: a mensagem volta a ser entregue a outra instância
-            }
-            catch (Exception ex)
-            {
-                // Decisão do laboratório: regista e avança, para não bloquear a partição.
-                _log($"[{Group}] erro ao processar p{result.Partition.Value}@{result.Offset.Value}: {ex.Message}");
             }
 
             try

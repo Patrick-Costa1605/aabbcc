@@ -11,7 +11,7 @@ namespace Lab.Messaging.Kafka;
 /// (topic de respostas) e "correlation-id"; quem responde envia a resposta para esse topic
 /// com o mesmo "correlation-id"; quem pediu associa a resposta ao pedido por esse identificador.
 /// </summary>
-public sealed class KafkaMessageBus : IMessageBus
+public sealed class KafkaMessageBus : ILabBus
 {
     private readonly KafkaBusOptions _o;
     private readonly IProducer<string?, string> _producer;
@@ -84,7 +84,7 @@ public sealed class KafkaMessageBus : IMessageBus
                 (MessageHeaders.CorrelationId, correlationId),
                 (MessageHeaders.Status, reply.Status.ToString()));
             await _producer.ProduceAsync(replyTo, message, ct);
-        });
+        }, fromStart: true); // um grupo novo lê os pedidos já feitos; os expirados são ignorados acima
 
     public async Task<Reply> RequestAsync(string subject, string body, TimeSpan timeout, string? key = null, CancellationToken ct = default)
     {
@@ -189,7 +189,7 @@ public sealed class KafkaMessageBus : IMessageBus
         _inboxGate.Dispose();
     }
 
-    private KafkaSubscription Start(string subject, string group, Func<Envelope, CancellationToken, Task> process)
+    private KafkaSubscription Start(string subject, string group, Func<Envelope, CancellationToken, Task> process, bool fromStart = false)
     {
         var periodic = _o.CommitMode == CommitMode.Periodic;
         var config = new ConsumerConfig
@@ -197,7 +197,7 @@ public sealed class KafkaMessageBus : IMessageBus
             BootstrapServers = _o.BootstrapServers,
             GroupId = group,
             ClientId = $"{_o.InstanceName}-{group}",
-            AutoOffsetReset = _o.StartFromEarliest ? AutoOffsetReset.Earliest : AutoOffsetReset.Latest,
+            AutoOffsetReset = fromStart || _o.StartFromEarliest ? AutoOffsetReset.Earliest : AutoOffsetReset.Latest,
             SessionTimeoutMs = _o.SessionTimeoutMs,
         };
         if (periodic)
@@ -230,13 +230,24 @@ public sealed class KafkaMessageBus : IMessageBus
         .Build();
 
         consumer.Subscribe(subject);
-        var subscription = new KafkaSubscription(subject, group, consumer, process, Log, periodic, _cts.Token);
+        var subscription = new KafkaSubscription(subject, group, consumer, process, Log, periodic,
+            _o.MaxAttempts, TimeSpan.FromMilliseconds(_o.RetryDelayMs),
+            (message, error, ct) => DeadLetterAsync(group, message, error, ct), _cts.Token);
         lock (_subscriptions)
         {
             _subscriptions.Add(subscription);
         }
 
         return subscription;
+    }
+
+    private async Task DeadLetterAsync(string group, Envelope message, Exception error, CancellationToken ct)
+    {
+        var copy = NewMessage(message.Key, message.Body,
+            (MessageHeaders.DeadLetterGroup, group),
+            (MessageHeaders.DeadLetterError, error.Message));
+        await _producer.ProduceAsync(message.Subject + Delivery.DeadLetterSuffix, copy, ct);
+        _o.DeadLettered?.Invoke(group, message, error.Message);
     }
 
     private async Task EnsureInboxAsync(CancellationToken ct)

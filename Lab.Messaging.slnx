@@ -5,6 +5,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Lab.Messaging.Kafka/Lab.Messaging.Kafka.csproj" />
+    <Project Path="src/Lab.Messaging.Pulsar/Lab.Messaging.Pulsar.csproj" />
     <Project Path="src/Lab.Messaging/Lab.Messaging.csproj" />
   </Folder>
 </Solution>
