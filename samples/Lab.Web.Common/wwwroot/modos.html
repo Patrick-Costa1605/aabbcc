@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Modos de leitura</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b id="brand">Modos de leitura</b><span>dados ilustrativos</span></div>
+  <nav class="menu"><a href="/">Laboratório</a><a href="/atividade.html">Atividade</a><a href="/modos.html" class="on">Modos de leitura</a></nav>
+  <span class="env-label" id="env-label">–</span>
+</header>
+
+<main style="padding:20px;display:grid;gap:16px">
+  <section class="panel">
+    <div class="panel-h"><div><h2>Modo</h2><p class="hint" id="explain"></p></div><code>lab.nativo · 12 máquinas</code></div>
+    <div class="controls">
+      <div class="seg small" id="modes"></div>
+      <button class="btn primary" data-do="start">Começar</button>
+      <button class="btn" data-do="stop">Parar</button>
+    </div>
+    <div class="controls">
+      <button class="btn" data-do="consumers/add">+ Consumidor</button>
+      <button class="btn" data-do="consumers/remove">Retirar o mais antigo</button>
+      <span class="spacer"></span>
+      <button class="btn primary" data-do="send/60">Enviar 60</button>
+      <button class="btn" data-do="reject">Rejeitar a próxima</button>
+      <button class="btn" data-do="rewind/30">Voltar atrás 30 s</button>
+      <button class="btn" data-do="delayed/10" id="delayed">Enviar adiada 10 s</button>
+    </div>
+    <p class="hint" id="notes"></p>
+    <div class="stats" id="stats"></div>
+    <div class="cards" id="consumers"></div>
+  </section>
+  <section class="panel"><h2>O que aconteceu</h2><pre id="log" style="white-space:pre-wrap;margin:0"></pre></section>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="modos.js"></script>
+</body>
+</html>

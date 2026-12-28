@@ -8,10 +8,14 @@ Demonstração de publish/subscribe e pedido-resposta, com ambientes de Teste e 
 Os brokers têm de estar acessíveis nos endereços de `appsettings.json` (por omissão `localhost`; para um servidor
 remoto, por exemplo: `ssh -N -L 9092:localhost:9092 -L 9094:localhost:9094 -L 6650:localhost:6650 -L 8080:localhost:8080 utilizador@servidor`).
 
+Duas aplicações separadas:
+
 ```
-dotnet run --project samples/Lab.Messaging.Web                        # Kafka,  http://localhost:5090
-dotnet run --project samples/Lab.Messaging.Web -- --Lab:Broker Pulsar # Pulsar, http://localhost:5091
+dotnet run --project samples/Lab.Kafka.Web    # http://localhost:5090
+dotnet run --project samples/Lab.Pulsar.Web   # http://localhost:5091
 ```
+
+Cada uma tem o seu `appsettings.json`. `samples/Lab.Web.Common` tem os cenários e as páginas iguais nas duas.
 
 Na primeira vez, em cada ambiente e plataforma, carregue em **Preparar topics** (ou corra o `setup` abaixo).
 
@@ -27,6 +31,19 @@ O ambiente de um `bench` escolhe-se com `--env`. Os topics `lab.bench` ficam cri
 - Processamento com erro: 3 tentativas, depois a mensagem vai para o topic `<assunto>.dlq`. Só então é confirmada.
 - Grupo de subscritores novo: só recebe o que for publicado depois de estar ligado.
 - Serviço de pedidos novo: lê os pedidos anteriores ainda dentro do prazo (no Pulsar, há retenção de 60 min / 100 MB).
+
+## Página "Modos de leitura"
+
+Usa o cliente de cada plataforma diretamente, para mostrar o que as distingue.
+
+| | Kafka | Pulsar |
+|---|---|---|
+| Modos | Grupo com rebalance total (Range) ou incremental (CooperativeSticky) | Exclusive, Failover, Shared, Key_Shared |
+| Rejeitar uma mensagem | A partição volta atrás e espera: mantém a ordem | Só essa é reentregue; em Shared há ordem a perder |
+| Voltar atrás | Cada consumidor muda de posição nas partições | `seek` na subscrição |
+| Entrega adiada | Não existe | Só em Shared |
+
+Share groups do Kafka: a `Confluent.Kafka` 2.16.0 não tem consumidor para eles, por isso não estão demonstrados.
 
 ## Ler a comparação com cuidado
 

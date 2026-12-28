@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -63,14 +64,14 @@ public sealed class LabState : IAsyncDisposable
     private volatile int _connected; // 0 = a verificar, 1 = ligado, 2 = sem ligação
     private volatile Dictionary<string, int> _topics = new();
 
-    public LabState(IConfiguration config)
+    public LabState(IConfiguration config, ILabBroker broker)
     {
-        _broker = LabBrokers.Create(config);
+        _broker = broker;
         _stateSubject = config["Lab:StateSubject"] ?? "lab.maquinas.estado";
         _recipeSubject = config["Lab:RecipeSubject"] ?? "lab.receitas.pedido";
         _keys = (config["Lab:Keys"] ?? "WB-07,DA-01,TST-02")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        _expectedTopics = LabBrokers.Topics(_stateSubject, _recipeSubject,
+        _expectedTopics = LabTopics.Topics(_stateSubject, _recipeSubject,
             _broker.HasPartitions ? config["Lab:InboxTopic"] ?? "lab.inbox" : null);
         Env = _broker.Environments.Contains("Teste") ? "Teste" : _broker.Environments[0];
         _ = Task.Run(() => HealthLoopAsync(_life.Token));

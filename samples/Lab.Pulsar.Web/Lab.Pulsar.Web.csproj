@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- No Windows leva a própria runtime: evita a falta do Microsoft.NETCore.App 10.0.7 -->
+    <RuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform('Windows'))">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lab.Web.Common\Lab.Web.Common.csproj" />
+    <ProjectReference Include="..\..\src\Lab.Messaging.Pulsar\Lab.Messaging.Pulsar.csproj" />
+  </ItemGroup>
+
+</Project>

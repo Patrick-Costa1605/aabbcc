@@ -25,7 +25,8 @@ var config = new ConfigurationBuilder()
 var env = config["env"] ?? "Teste";
 // --broker Kafka|Pulsar
 if (config["broker"] is { } chosen) config["Lab:Broker"] = chosen;
-var broker = LabBrokers.Create(config);
+var platform = config["Lab:Broker"] ?? "Kafka";
+ILabBroker broker = platform.Equals("Pulsar", StringComparison.OrdinalIgnoreCase) ? new PulsarLab(config) : new KafkaLab(config);
 if (!broker.Environments.Contains(env))
 {
     Console.Error.WriteLine($"Ambiente desconhecido: '{env}'. Use --env Teste ou --env Producao.");
@@ -49,7 +50,7 @@ Banner();
 
 if (command == "setup")
 {
-    var topics = LabBrokers.Topics(stateSubject, recipeSubject, inbox);
+    var topics = LabTopics.Topics(stateSubject, recipeSubject, inbox);
     var created = await broker.EnsureAsync(env, topics);
     Console.WriteLine(created.Count == 0 ? "Todos os topics já existiam." : $"Criados: {string.Join(", ", created)}");
     foreach (var (topic, count) in await broker.DescribeAsync(env, topics))

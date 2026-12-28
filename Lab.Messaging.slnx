@@ -1,7 +1,9 @@
 <Solution>
   <Folder Name="/samples/">
     <Project Path="samples/Lab.Messaging.Cli/Lab.Messaging.Cli.csproj" />
-    <Project Path="samples/Lab.Messaging.Web/Lab.Messaging.Web.csproj" />
+    <Project Path="samples/Lab.Kafka.Web/Lab.Kafka.Web.csproj" />
+    <Project Path="samples/Lab.Pulsar.Web/Lab.Pulsar.Web.csproj" />
+    <Project Path="samples/Lab.Web.Common/Lab.Web.Common.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Lab.Messaging.Kafka/Lab.Messaging.Kafka.csproj" />

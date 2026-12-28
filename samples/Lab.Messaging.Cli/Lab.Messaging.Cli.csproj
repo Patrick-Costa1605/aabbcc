@@ -20,7 +20,9 @@
 
   <ItemGroup>
     <!-- A escolha da plataforma é a mesma da interface: um só ficheiro, partilhado. -->
-    <Compile Include="..\Lab.Messaging.Web\Brokers.cs" Link="Brokers.cs" />
+    <Compile Include="..\Lab.Web.Common\Broker.cs" Link="Broker.cs" />
+    <Compile Include="..\Lab.Kafka.Web\KafkaLab.cs" Link="KafkaLab.cs" />
+    <Compile Include="..\Lab.Pulsar.Web\PulsarLab.cs" Link="PulsarLab.cs" />
   </ItemGroup>
 
   <ItemGroup>
