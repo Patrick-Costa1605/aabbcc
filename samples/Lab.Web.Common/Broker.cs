@@ -31,10 +31,10 @@ public interface ILabBroker
 
 public static class LabTopics
 {
-    public static IReadOnlyList<string> Topics(string stateSubject, string recipeSubject, string? inbox)
+    public static IReadOnlyList<string> Topics(string stateSubject, string lotSubject, string? inbox)
     {
-        List<string> topics = [stateSubject, recipeSubject,
-            stateSubject + Delivery.DeadLetterSuffix, recipeSubject + Delivery.DeadLetterSuffix];
+        List<string> topics = [stateSubject, lotSubject,
+            stateSubject + Delivery.DeadLetterSuffix, lotSubject + Delivery.DeadLetterSuffix];
         if (inbox is not null) topics.Add(inbox);
         return topics;
     }

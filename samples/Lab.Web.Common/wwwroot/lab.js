@@ -2,9 +2,9 @@
 
 const ENV = { Teste: "Teste", Producao: "Produção" };
 const APP = {
-  painel: ["Painel de estado", "recebida", "recebidas"],
-  qualidade: ["Qualidade", "recebida", "recebidas"],
-  receitas: ["Serviço de receitas", "tratado", "tratados"],
+  monitorizacao: ["Monitorização da Fábrica", "recebida", "recebidas", "Mostra o que cada máquina está a fazer"],
+  avarias: ["Alertas de Avaria", "recebida", "recebidas", "Avisa a equipa quando uma máquina pára"],
+  lotes: ["Configuração de Lotes", "tratado", "tratados", "Responde com o programa, a temperatura e a força de cada lote"],
 };
 const KEY_COLOR = { "WB-07": "#C8553D", "DA-01": "#2A7F8E", "TST-02": "#6B5CA5", "WB-08": "#C08A1E", "WB-09": "#3F7D3A", "DA-03": "#B0487F" };
 const STATE = { "a ligar": "a ligar", ativo: "ativa", "em espera": "em espera", recusada: "recusada", desligada: "desligada", bloqueada: "bloqueada" };
@@ -44,12 +44,12 @@ function numbers(i) {
   const parts = [`<span><b>${n(i.count)}</b> ${i.count === 1 ? one : many}</span>`];
   if (i.partitions !== null) parts.unshift(i.partitions === "nenhuma" ? "<span>sem partições</span>" : `<span>${i.partitions.includes(",") ? "partições" : "partição"} <b>${esc(i.partitions)}</b></span>`);
   if (i.repeated) parts.push(`<span class="warn">${count(i.repeated, "repetida", "repetidas")}</span>`);
-  if (i.errors) parts.push(`<span class="warn">${i.group === "receitas" ? `${n(i.errors)} com erro` : count(i.errors, "falha", "falhas")}</span>`);
+  if (i.errors) parts.push(`<span class="warn">${i.group === "lotes" ? `${n(i.errors)} com erro` : count(i.errors, "falha", "falhas")}</span>`);
   return parts.join("");
 }
 
 function detail(i) {
-  if (i.group === "receitas") {
+  if (i.group === "lotes") {
     if (!alive(i)) return "";
     const speed = [[0, "normal"], [1000, "1 s"], [4000, "4 s"]].map(([ms, t]) => act(i, "atraso", t, i.delayMs === ms ? "on" : "", ms)).join("");
     return `<span class="opt">Demora <span class="seg">${speed}</span></span>
@@ -57,8 +57,10 @@ function detail(i) {
   }
   if (!i.last.length) return `<span class="soft">${i.status === "em espera" ? "assume se a ativa falhar" : i.status === "recusada" ? "continua a tentar entrar" : alive(i) ? "à espera de mensagens" : ""}</span>`;
   return i.last.map((l) => {
-    const [key, number] = l.text.split(" ");
-    return `<span class="msg ${l.repeated ? "again" : ""}" title="${esc(l.text)}${l.repeated ? " (repetida)" : ""}"><i style="background:${KEY_COLOR[key] || "#8a919c"}"></i>${esc(key)} ${esc(number)}</span>`;
+    // "WB-07 #44 A produzir · p1@15": máquina, número, conteúdo e, no Kafka, partição e posição.
+    const [, key, number, content, where] = l.text.match(/^(\S+) (\S+) (.*?)(?: · (\S+))?$/) || [null, l.text, "", "", ""];
+    const tip = `Máquina: ${key}\nMensagem: ${number}\nConteúdo: ${content}${where ? `\nPartição e posição: ${where}` : ""}${l.repeated ? "\nJá tinha sido recebida" : ""}`;
+    return `<span class="msg ${l.repeated ? "again" : ""}" title="${esc(tip)}"><i style="background:${KEY_COLOR[key] || "#8a919c"}"></i>${esc(key)} ${esc(number)} <em>${esc(content)}</em></span>`;
   }).join("");
 }
 
@@ -66,7 +68,7 @@ function detail(i) {
 function renderApp(group, summary, list) {
   const box = $(`[data-group="${group}"]`);
   if (!box.firstChild) {
-    box.innerHTML = `<div class="app-h"><h3>${APP[group][0]}</h3><span class="sum"></span><button class="btn" data-add="${group}">Juntar instância</button></div><div class="rows"></div><p class="none">Sem instâncias.</p>`;
+    box.innerHTML = `<div class="app-h"><h3 title="${APP[group][3]}">${APP[group][0]}</h3><span class="sum"></span><button class="btn" data-add="${group}">Juntar instância</button></div><div class="rows"></div><p class="none">${APP[group][3]}. Ainda sem instâncias.</p>`;
   }
   set(box.querySelector(".sum"), summary);
   box.querySelector(".none").hidden = list.length > 0;
@@ -78,7 +80,7 @@ function renderApp(group, summary, list) {
     if (!row) {
       row = document.createElement("div");
       row.dataset.name = i.name;
-      row.innerHTML = `<b class="name">${esc(i.name)}</b><span class="state"></span><span class="nums"></span><span class="acts"></span><div class="detail"></div>`;
+      row.innerHTML = `<b class="name">${esc(i.name)}</b><span class="state"></span><span class="nums"></span><span class="acts"></span><div class="detail ${i.group === "lotes" ? "" : "msgs"}"></div>`;
       rows.appendChild(row);
     }
     const cls = `inst ${i.status.replace(" ", "-")}`;
@@ -151,7 +153,7 @@ function render(s) {
   $("#pub-stats").hidden = empty;
   $("#publish").classList.toggle("primary", !empty);
   $("#request").classList.toggle("primary", !empty);
-  for (const g of ["painel", "qualidade"]) renderApp(g, groupSummary(p.groups.find((x) => x.name === g), s.broker), of(g));
+  for (const g of ["monitorizacao", "avarias"]) renderApp(g, groupSummary(p.groups.find((x) => x.name === g), s.broker), of(g));
 
   $("#request").textContent = q.running ? "Parar" : "Enviar pedidos";
   $("#request").classList.toggle("stop", q.running);
@@ -159,7 +161,7 @@ function render(s) {
   set($("#req-stats"), figure("Com resposta", n(q.ok)) + figure("Com erro", n(q.errors), "", q.errors ? "warn" : "")
     + figure("Sem resposta", n(q.timeouts), "", q.timeouts ? "bad" : "")
     + figure("Tempo típico", q.p50 === null ? "–" : `${n(q.p50)} ms`, q.p95 === null ? "" : `95% até ${n(q.p95)} ms`));
-  renderApp("receitas", "", of("receitas"));
+  renderApp("lotes", "", of("lotes"));
   const label = { ok: "resposta", erro: "erro", "sem-resposta": "sem resposta" };
   set($("#req-results"), !q.last.length ? "" : `<table><thead><tr><th>Hora</th><th>Lote</th><th>Resultado</th><th class="num">Tempo</th><th>Resposta</th></tr></thead><tbody>${
     q.last.map((r) => `<tr class="${r.status}"><td>${r.time}</td><td>${esc(r.body)}</td><td>${label[r.status]}</td><td class="num">${n(r.ms)} ms</td><td title="${esc(r.detail)}">${esc(r.detail)}</td></tr>`).join("")}</tbody></table>`);
@@ -175,7 +177,7 @@ async function example() {
   mounting = true;
   $("#pub-start").hidden = true;
   let ok = true;
-  for (const url of ["add/painel", "add/painel", "add/qualidade", "add/receitas", "add/receitas", `publish/${state.publish.intervalMs}`]) ok = ok && await post(`/api/${url}`);
+  for (const url of ["add/monitorizacao", "add/monitorizacao", "add/avarias", "add/lotes", "add/lotes", `publish/${state.publish.intervalMs}`]) ok = ok && await post(`/api/${url}`);
   mounting = false;
   refresh();
 }

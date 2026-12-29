@@ -36,7 +36,7 @@ if (!broker.Environments.Contains(env))
 var name = config["name"] ?? $"{command}-{Environment.ProcessId}";
 var inbox = broker.HasPartitions ? config["Lab:InboxTopic"] ?? "lab.inbox" : null;
 var stateSubject = config["Lab:StateSubject"] ?? "lab.maquinas.estado";
-var recipeSubject = config["Lab:RecipeSubject"] ?? "lab.receitas.pedido";
+var lotSubject = config["Lab:LotSubject"] ?? "lab.lotes.configuracao";
 var keys = (config["Lab:Keys"] ?? "WB-07,DA-01,TST-02").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
 using var cts = new CancellationTokenSource();
@@ -50,7 +50,7 @@ Banner();
 
 if (command == "setup")
 {
-    var topics = LabTopics.Topics(stateSubject, recipeSubject, inbox);
+    var topics = LabTopics.Topics(stateSubject, lotSubject, inbox);
     var created = await broker.EnsureAsync(env, topics);
     Console.WriteLine(created.Count == 0 ? "Todos os topics já existiam." : $"Criados: {string.Join(", ", created)}");
     foreach (var (topic, count) in await broker.DescribeAsync(env, topics))
@@ -78,16 +78,16 @@ try
             await PublishAsync(config["subject"] ?? stateSubject);
             break;
         case "subscribe":
-            await SubscribeAsync(config["subject"] ?? stateSubject, config["group"] ?? "painel");
+            await SubscribeAsync(config["subject"] ?? stateSubject, config["group"] ?? "monitorizacao");
             break;
         case "respond":
-            await RespondAsync(config["subject"] ?? recipeSubject, config["group"] ?? "receitas");
+            await RespondAsync(config["subject"] ?? lotSubject, config["group"] ?? "lotes");
             break;
         case "bench":
             await BenchAsync(config["subject"] ?? "lab.bench");
             break;
         case "request":
-            await RequestAsync(config["subject"] ?? recipeSubject);
+            await RequestAsync(config["subject"] ?? lotSubject);
             break;
         default:
             Usage();
@@ -160,9 +160,9 @@ async Task RespondAsync(string subject, string group)
             throw new InvalidOperationException($"Lote inválido: {request.Body}");
         }
 
-        var recipe = $"RCP-{request.Body.Sum(c => c) % 900 + 100:000}";
-        Console.WriteLine($"{Now()} pedido   {request.Body,-20} de {from,-10} -> {recipe,-10} {request.Source}");
-        return Reply.Ok($"{request.Body}: receita {recipe}");
+        var program = $"Programa {request.Body.Sum(c => c) % 90 + 10}";
+        Console.WriteLine($"{Now()} pedido   {request.Body,-20} de {from,-10} -> {program,-12} {request.Source}");
+        return Reply.Ok($"{request.Body}: {program}");
     });
     await WaitForCtrlC();
 }
@@ -266,8 +266,8 @@ static void Usage()
 
           setup                               cria os topics no ambiente
           publish   [--interval 1000] [--count 0]               publica o estado das máquinas
-          subscribe [--group painel]                            recebe o estado das máquinas
-          respond   [--group receitas] [--delay 0]              responde a pedidos de receita
+          subscribe [--group monitorizacao]                     recebe o estado das máquinas
+          respond   [--group lotes] [--delay 0]                 responde a pedidos de configuração
           bench     [--count 10000] [--size 200] [--parallel 100] [--commit auto]   mede débito e latência
           request   [--count 10] [--interval 1000] [--timeout 5000] [--invalid-every 0]
 

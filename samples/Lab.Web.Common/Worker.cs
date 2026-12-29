@@ -70,7 +70,7 @@ public static class Worker
             Emit(new(error ? "fail" : "msg", request.Key, request.Body, request.Source));
             return error
                 ? Reply.Error(failing ? $"{name} está a responder com erro" : "Lote inválido")
-                : Reply.Ok($"Receita RCP-{request.Body.Sum(c => c) % 900 + 100} · {name}");
+                : Reply.Ok($"Programa {request.Body.Sum(c => c) % 90 + 10}, {170 + request.Body.Sum(c => c) % 25} °C, {30 + request.Body.Sum(c => c) % 15} N · {name}");
         });
 
         try

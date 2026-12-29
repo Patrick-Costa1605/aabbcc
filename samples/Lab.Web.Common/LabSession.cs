@@ -26,14 +26,14 @@ public sealed record LabView(string Broker, string Env, IReadOnlyList<string> En
 public sealed class LabSession : IDisposable
 {
     private const int WorkMs = 200, MaxPerPanel = 6, DelaySeconds = 10;
-    private const string Painel = "painel", Qualidade = "qualidade", Receitas = "receitas";
+    private const string Monitorizacao = "monitorizacao", Avarias = "avarias", Lotes = "lotes";
     private static readonly CultureInfo Pt = CultureInfo.GetCultureInfo("pt-PT");
-    private static readonly string[] States = ["A produzir", "A produzir", "Parado", "A produzir", "Em manutenção"];
+    private static readonly string[] States = ["A produzir", "A produzir", "A produzir", "Parada: avaria", "Parada: sem material", "Em manutenção"];
     private static readonly Dictionary<string, (string Label, string Prefix)> Apps = new()
     {
-        [Painel] = ("Painel de estado", "P"),
-        [Qualidade] = ("Qualidade", "Q"),
-        [Receitas] = ("Serviço de receitas", "R"),
+        [Monitorizacao] = ("Monitorização da Fábrica", "M"),
+        [Avarias] = ("Alertas de Avaria", "A"),
+        [Lotes] = ("Configuração de Lotes", "C"),
     };
 
     private readonly ILabBroker _broker;
@@ -101,7 +101,7 @@ public sealed class LabSession : IDisposable
     {
         (_broker, _platform) = (broker, platform);
         _topic = config["Lab:StateSubject"] ?? "lab.maquinas.estado";
-        _requestTopic = config["Lab:RecipeSubject"] ?? "lab.receitas.pedido";
+        _requestTopic = config["Lab:LotSubject"] ?? "lab.lotes.configuracao";
         _keys = (config["Lab:Keys"] ?? "WB-07,DA-01,TST-02").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         _mode = platform.Modes[^1].Id == "keyshared" ? "keyshared" : platform.Modes[0].Id;
         Env = broker.Environments.Contains("Teste") ? "Teste" : broker.Environments[0];
@@ -130,7 +130,7 @@ public sealed class LabSession : IDisposable
         lock (_gate)
         {
             var now = Stopwatch.GetTimestamp();
-            var groups = _groups.Where(g => g.Key != Receitas).Select(g => new GroupView(g.Key, g.Value.Done.Count,
+            var groups = _groups.Where(g => g.Key != Lotes).Select(g => new GroupView(g.Key, g.Value.Done.Count,
                 _sent.LongCount(m => m.Value >= g.Value.Since && m.Value <= now && !g.Value.Done.Contains(m.Key)),
                 g.Value.Repeated, g.Value.OutOfOrder,
                 g.Value.Failure is { } f ? new(f.Who.Name, Math.Round(Stopwatch.GetElapsedTime(f.Since).TotalSeconds)) : null)).ToArray();
@@ -158,7 +158,7 @@ public sealed class LabSession : IDisposable
     {
         if (_pubNotice is { Current: true } notice) return new(notice.Text, notice.Tone);
 
-        var subs = _instances.Where(i => i.App != Receitas && i.Alive).ToArray();
+        var subs = _instances.Where(i => i.App != Lotes && i.Alive).ToArray();
         if (subs.Length == 0)
         {
             return groups.Any(g => g.Pending > 0)
@@ -171,12 +171,12 @@ public sealed class LabSession : IDisposable
         {
             var advice = Kafka ? "junte outra (até 3, uma por partição)"
                 : _mode is "exclusive" or "failover" ? "neste modo só uma trabalha: mude para Shared ou Key_Shared" : "junte outra";
-            return new($"{Join(late.Select(g => $"{Apps[g.Name].Label} tem {g.Pending} por tratar"))}. Cada instância trata cerca de 5 mensagens por segundo: {advice}.", "warn");
+            return new($"{Join(late.Select(g => $"{Apps[g.Name].Label}: {g.Pending} por tratar"))}. Cada instância trata cerca de 5 mensagens por segundo: {advice}.", "warn");
         }
 
         var parts = new List<string>();
         var joining = subs.Where(i => i.Status == "a ligar").Select(i => i.Name).ToArray();
-        if (joining.Length > 0) parts.Add($"{Join(joining)} a entrar{(Kafka ? ": o Kafka demora alguns segundos a repartir as partições" : "")}.");
+        if (joining.Length > 0) return new($"{Join(joining)} a entrar{(Kafka ? ": o Kafka demora alguns segundos a repartir as partições" : "")}.");
         foreach (var app in subs.GroupBy(i => i.App))
         {
             var working = app.Where(i => i.Status == "ativo" && (!Kafka || i.Partitions.Count > 0)).Select(i => i.Name).ToArray();
@@ -185,23 +185,24 @@ public sealed class LabSession : IDisposable
             var refused = app.Where(i => i.Status == "recusada").Select(i => i.Name).ToArray();
             var label = Apps[app.Key].Label;
             if (working.Length == 1) parts.Add($"{working[0]} recebe tudo o que vai para {label}.");
-            if (working.Length > 1) parts.Add($"{Join(working)} repartem {label}{(_mode is "keyshared" || Kafka ? ", cada máquina sempre na mesma instância" : "")}.");
+            if (working.Length > 1) parts.Add($"{Join(working)} repartem {label}.");
             if (idle.Length > 0 && working.Length >= 3) parts.Add($"{Join(idle)} sem partições: há 3 e cada uma só pode ter um dono.");
             if (waiting.Length > 0) parts.Add($"{Join(waiting)} à espera, para assumir se a ativa falhar.");
             if (refused.Length > 0) parts.Add($"{Join(refused)} recusada pelo broker: em Exclusive só entra uma.");
         }
 
         foreach (var g in groups.Where(g => g.Pending > 0 && subs.All(i => i.App != g.Name)))
-            parts.Add($"{Apps[g.Name].Label} não tem ninguém a ler: {g.Pending} à espera no {_broker.Name}.");
+            parts.Add($"{Apps[g.Name].Label} sem ninguém a ler: {g.Pending} à espera no {_broker.Name}.");
         if (parts.Count == 0) return new("A ligar as instâncias...");
         var disorder = groups.Sum(g => g.OutOfOrder);
         if (_mode == "shared" && disorder > 0) parts.Add($"{disorder} chegaram fora de ordem: em Shared, uma instância rápida ultrapassa outra que ainda está a tratar a mesma máquina.");
-        if (subs.Select(i => i.App).Distinct().Count() > 1 && disorder == 0) parts.Add("Cada aplicação recebe a sua cópia.");
+        if ((Kafka || _mode == "keyshared") && subs.Where(i => i.Status == "ativo").GroupBy(i => i.App).Any(a => a.Count() > 1))
+            parts.Add("Cada máquina vai sempre para a mesma instância.");
 
         if (_publishing is null && _sent.Count > 0 && groups.All(g => g.Pending == 0))
         {
             var repeated = groups.Sum(g => g.Repeated);
-            return new($"Envio parado e nada por tratar: nenhuma mensagem perdida{(repeated > 0 ? $", {repeated} repetidas. A aplicação tem de reconhecer as repetidas pelo identificador" : "")}. {string.Join(" ", parts)}", "ok");
+            return new($"Envio parado e nada por tratar: nenhuma mensagem perdida{(repeated > 0 ? $", {repeated} repetidas. A aplicação tem de reconhecer as repetidas pelo identificador" : "")}.", "ok");
         }
 
         if (_publishing is null && _sent.Count == 0) parts.Add("Carregue em Publicar.");
@@ -211,7 +212,7 @@ public sealed class LabSession : IDisposable
     private Legend RequestLegend()
     {
         if (_reqNotice is { Current: true } notice) return new(notice.Text, notice.Tone);
-        var services = _instances.Where(i => i.App == Receitas && i.Alive).ToArray();
+        var services = _instances.Where(i => i.App == Lotes && i.Alive).ToArray();
         if (services.Length == 0)
             return new("Ninguém a responder: quem pede recebe \"sem resposta\" ao fim do tempo limite.", _timeouts > 0 ? "warn" : "");
 
@@ -234,7 +235,7 @@ public sealed class LabSession : IDisposable
     private void Tell(string app, string text, string tone, int seconds)
     {
         var notice = new Notice(text, tone, Stopwatch.GetTimestamp(), seconds);
-        if (app == Receitas) _reqNotice = notice; else _pubNotice = notice;
+        if (app == Lotes) _reqNotice = notice; else _pubNotice = notice;
     }
 
     // ------------------------------------------------------------------ ambiente e modos
@@ -275,10 +276,10 @@ public sealed class LabSession : IDisposable
             _sender = null;
             lock (_gate)
             {
-                foreach (var instance in _instances.Where(i => i.App != Receitas)) Kill(instance);
-                _instances.RemoveAll(i => i.App != Receitas);
-                _groups.Remove(Painel); _groups.Remove(Qualidade);
-                _counters.Remove(Painel); _counters.Remove(Qualidade);
+                foreach (var instance in _instances.Where(i => i.App != Lotes)) Kill(instance);
+                _instances.RemoveAll(i => i.App != Lotes);
+                _groups.Remove(Monitorizacao); _groups.Remove(Avarias);
+                _counters.Remove(Monitorizacao); _counters.Remove(Avarias);
                 _sent.Clear(); _delays.Clear();
                 _lanes = [0, 0, 0];
                 _dead = 0;
@@ -299,7 +300,7 @@ public sealed class LabSession : IDisposable
         bool running;
         lock (_gate)
         {
-            apps = [.. _instances.Where(i => i.App != Receitas && i.Alive).Select(i => i.App)];
+            apps = [.. _instances.Where(i => i.App != Lotes && i.Alive).Select(i => i.App)];
             running = _publishing is not null;
         }
 
@@ -326,16 +327,16 @@ public sealed class LabSession : IDisposable
         if (!Apps.TryGetValue(app, out var info)) throw new InvalidOperationException("Aplicação desconhecida.");
         lock (_gate)
         {
-            if (_instances.Count(i => i.Alive && (i.App == Receitas) == (app == Receitas)) >= MaxPerPanel)
+            if (_instances.Count(i => i.Alive && (i.App == Lotes) == (app == Lotes)) >= MaxPerPanel)
                 throw new InvalidOperationException($"Máximo de {MaxPerPanel} instâncias.");
         }
 
         await EnsureAsync();
-        var topic = app == Receitas ? _requestTopic : _topic;
+        var topic = app == Lotes ? _requestTopic : _topic;
         if (!_groups.TryGetValue(app, out var group))
         {
             // Os serviços leem os pedidos anteriores ainda dentro do prazo; as outras aplicações só o que vier a partir de agora.
-            var real = await _platform.CreateGroupAsync(Env, topic, app, fromNow: app != Receitas);
+            var real = await _platform.CreateGroupAsync(Env, topic, app, fromNow: app != Lotes);
             group = new Group { RealName = real, Since = Stopwatch.GetTimestamp() };
             lock (_gate) _groups[app] = group;
         }
@@ -349,7 +350,7 @@ public sealed class LabSession : IDisposable
 
         var process = Worker.Start(new Dictionary<string, string>
         {
-            ["kind"] = app == Receitas ? "respondedor" : "subscritor",
+            ["kind"] = app == Lotes ? "respondedor" : "subscritor",
             ["env"] = Env, ["name"] = name, ["topic"] = topic, ["group"] = group.RealName,
             ["mode"] = _mode, ["commit"] = _commit, ["work"] = WorkMs.ToString(),
         });
@@ -413,7 +414,7 @@ public sealed class LabSession : IDisposable
             case "log":
                 Log(i.Name, line.Text ?? "", "bad");
                 break;
-            case "msg" or "fail" when i.App == Receitas:
+            case "msg" or "fail" when i.App == Lotes:
                 i.Count++;
                 if (line.T == "fail") i.Errors++;
                 break;
@@ -493,11 +494,11 @@ public sealed class LabSession : IDisposable
             case "desligar" or "bloquear":
                 lock (_gate) Fail(target, frozen: action == "bloquear");
                 break;
-            case "atraso" when target.App == Receitas:
+            case "atraso" when target.App == Lotes:
                 target.DelayMs = Math.Clamp(n, 0, 10000);
                 await target.Process.StandardInput.WriteLineAsync($"atraso {target.DelayMs}");
                 break;
-            case "erro" when target.App == Receitas:
+            case "erro" when target.App == Lotes:
                 target.Failing = n > 0;
                 await target.Process.StandardInput.WriteLineAsync($"erro {(target.Failing ? 1 : 0)}");
                 break;
@@ -575,7 +576,7 @@ public sealed class LabSession : IDisposable
             catch (OperationCanceledException) { return; }
             catch (Exception ex)
             {
-                lock (_gate) { Log("Máquinas", $"não foi possível enviar: {ex.Message}", "bad"); Tell(Painel, $"Não foi possível enviar: {ex.Message}", "bad", 10); }
+                lock (_gate) { Log("Máquinas", $"não foi possível enviar: {ex.Message}", "bad"); Tell(Monitorizacao, $"Não foi possível enviar: {ex.Message}", "bad", 10); }
             }
 
             if (_publishing == stop) _publishing = null;
@@ -612,7 +613,7 @@ public sealed class LabSession : IDisposable
                 if (lane >= 0 && lane < _lanes.Length) _lanes[lane]++;
                 if (kind == "normal") return;
                 Log("Máquinas", kind == "erro" ? $"enviou {body}: quem a tratar vai falhar" : $"enviou {body}, para entregar daqui a {DelaySeconds} s");
-                if (kind == "adiada") Tell(Painel, $"{key} #{number} já foi enviada, mas o Pulsar só a entrega daqui a {DelaySeconds} s.", "", DelaySeconds);
+                if (kind == "adiada") Tell(Monitorizacao, $"{key} #{number} já foi enviada, mas o Pulsar só a entrega daqui a {DelaySeconds} s.", "", DelaySeconds);
             }
         }
         finally { _sendGate.Release(); }
@@ -623,12 +624,12 @@ public sealed class LabSession : IDisposable
         Instance[] targets;
         lock (_gate)
         {
-            var active = _instances.Where(i => i.App != Receitas && i.Status == "ativo").ToArray();
+            var active = _instances.Where(i => i.App != Lotes && i.Status == "ativo").ToArray();
             if (active.Length == 0 || _sent.Count == 0) throw new InvalidOperationException("Junte uma instância e envie mensagens primeiro.");
             // No Kafka cada instância muda a posição das suas partições; no Pulsar basta uma pedir pela subscrição toda.
             targets = Kafka ? active : [.. active.GroupBy(i => i.App).Select(g => g.First())];
             Log("Lab", "voltar a ler os últimos 30 s");
-            Tell(Painel, $"A reler os últimos 30 segundos. O {_broker.Name} guarda as mensagens mesmo depois de lidas: contam como repetidas.", "", 10);
+            Tell(Monitorizacao, $"A reler os últimos 30 segundos. O {_broker.Name} guarda as mensagens mesmo depois de lidas: contam como repetidas.", "", 10);
         }
 
         foreach (var target in targets) await target.Process.StandardInput.WriteLineAsync("voltar 30");

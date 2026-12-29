@@ -37,13 +37,13 @@
     </div>
     <p class="now" id="pub-legend" role="status"></p>
     <div class="figures" id="pub-stats"></div>
-    <div class="start" id="pub-start" hidden><button class="btn primary" id="example">Montar exemplo</button> Junta 2 instâncias do Painel de estado, 1 da Qualidade e 2 do Serviço de receitas, e começa a publicar.</div>
-    <div class="app" data-group="painel"></div>
-    <div class="app" data-group="qualidade"></div>
+    <div class="start" id="pub-start" hidden><button class="btn primary" id="example">Montar exemplo</button> Junta 2 instâncias da Monitorização da Fábrica, 1 dos Alertas de Avaria e 2 da Configuração de Lotes, e começa a publicar.</div>
+    <div class="app" data-group="monitorizacao"></div>
+    <div class="app" data-group="avarias"></div>
   </section>
 
   <section class="panel">
-    <h2>Pedido-resposta <small>Um equipamento pede a receita de um lote e espera pela resposta.</small></h2>
+    <h2>Pedido-resposta <small>Uma máquina pergunta como deve produzir um lote e espera pela resposta.</small></h2>
     <div class="bar-actions">
       <button class="btn" id="request">Enviar pedidos</button>
       <label class="opt">Quantos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
@@ -52,7 +52,7 @@
     </div>
     <p class="now" id="req-legend" role="status"></p>
     <div class="figures" id="req-stats"></div>
-    <div class="app" data-group="receitas"></div>
+    <div class="app" data-group="lotes"></div>
     <div class="results" id="req-results"></div>
   </section>
 </main>

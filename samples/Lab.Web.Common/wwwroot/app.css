@@ -86,7 +86,9 @@ input[type=number] { width:4.2rem; padding:.22rem .4rem; border:1px solid var(--
 .ativo .state { color:var(--ok); } .em-espera .state, .recusada .state { color:var(--warn); } .desligada .state, .bloqueada .state { color:var(--bad); font-weight:600; }
 .desligada .detail, .bloqueada .detail, .desligada .nums, .bloqueada .nums { opacity:.55; }
 .detail .seg button { padding:.05rem .5rem; font-size:.92rem; }
-.msg { white-space:nowrap; } .msg i { display:inline-block; width:.6rem; height:.6rem; border-radius:2px; margin-right:.35rem; }
+/* Uma só linha, a mais recente primeiro: as que não cabem inteiras não aparecem. */
+.inst .msgs { height:1.4rem; overflow:hidden; }
+.msg { white-space:nowrap; } .msg em { font-style:normal; color:var(--muted); } .msg i { display:inline-block; width:.6rem; height:.6rem; border-radius:2px; margin-right:.35rem; }
 .msg.again { color:var(--warn); text-decoration:underline dotted; }
 
 /* ---------- resultados e atividade ---------- */
@@ -113,6 +115,8 @@ td { padding:.17rem .7rem .17rem 0; }
   body.lab .results { flex:1 1 7rem; overflow-y:auto; min-height:7rem; }
 }
 @media (max-width:1079px) { .grid { grid-template-columns:minmax(0, 1fr); } .now { min-height:0; } }
+/* Altura para três linhas: a frase muda sem empurrar os botões. */
+@media (min-width:1080px) and (max-width:1700px) { .lab .now { min-height:5.7rem; } }
 @media (max-width:1500px) { .lab h2 small { display:block; margin:0; } }
 @media (max-height:760px) { .lab h2 small { display:none; } }
 @media (max-width:640px) {
