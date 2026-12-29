@@ -4,52 +4,78 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Laboratório de mensagens</title>
-  <link rel="stylesheet" href="app.css?v=3">
+  <link rel="stylesheet" href="app.css?v=4">
+  <link rel="stylesheet" href="lab.css?v=4">
 </head>
 <body>
 <header id="top">
-  <b id="brand">Laboratório de mensagens</b><span class="mute">dados ilustrativos</span>
-  <span class="spacer"></span>
-  <span class="row" id="envs"></span>
-  <a href="/dashboard.html">Dashboard de comparação →</a>
+  <b id="brand">Laboratório de mensagens</b><span class="mute">C# · dados ilustrativos</span>
+  <nav><a href="/" class="cur">🧪 Laboratório</a><a href="/medicoes.html">📏 Medições</a><a href="/dashboard.html">📊 Comparação</a></nav>
+  <span class="spacer"></span><span class="row" id="envs"></span>
 </header>
-<main>
-  <p class="intro">Máquinas e aplicações trocam <b>mensagens</b> através de um intermediário, o <b id="platform">broker</b>.
-    Escolha um cenário. Cada um arranca programas a sério e mostra o que acontece às mensagens.</p>
-  <div class="tiles" id="tiles"></div>
-  <p class="mute">Extra: <span id="extras"></span></p>
-</main>
 
-<dialog id="popup">
-  <div class="pop-head">
-    <div><h2 id="p-title"></h2><p class="question" id="p-question"></p></div>
-    <span class="spacer"></span>
-    <button class="primary" id="p-run">▶ Executar</button>
-    <button id="p-stop" hidden>Parar</button>
-    <button id="p-close">✕ Fechar</button>
-  </div>
-  <p id="p-what"></p>
-  <div class="step" id="p-step" hidden></div>
-  <div class="result" id="p-result" hidden></div>
-  <div class="stage" id="stage">
-    <div class="col"><div class="node source" id="n-src"></div></div>
-    <div class="col">
-      <div class="node broker" id="n-broker"><div id="broker-title"></div><div id="lanes"></div></div>
-      <div class="node dlq" id="n-dlq" hidden></div>
+<div class="lab">
+  <aside>
+    <section class="panel lesson">
+      <h3>1 · Lição guiada</h3>
+      <select id="lessons"></select>
+      <div class="row"><button class="primary big" id="next">Começar ▶</button><button id="restart">Recomeçar</button></div>
+      <div class="mute" id="progress"></div>
+    </section>
+    <section class="panel modes">
+      <h3>2 · Modo de leitura</h3>
+      <div id="modes"></div>
+      <p class="mute" id="mode-help"></p>
+    </section>
+    <section class="panel controls">
+      <h3>3 · Experimentar à mão</h3>
+      <div class="row" id="pubsub-controls">
+        <button data-act="add" data-name="A">➕ Painel</button>
+        <button data-act="add" data-name="B">➕ Qualidade</button>
+        <button data-act="send" data-n="1">✉️ Enviar 1</button>
+        <button data-act="send" data-n="12">✉️ Enviar 12</button>
+        <button data-act="flow" id="flow">▶ Envio contínuo</button>
+        <button data-act="burst" data-n="8">🔁 8 da mesma máquina</button>
+        <button data-act="error">⚠️ Enviar com erro</button>
+        <button data-act="rewind">⏪ Voltar 60 s</button>
+        <button data-act="delayed" data-n="10" id="delayed">⏰ Entregar daqui a 10 s</button>
+      </div>
+      <div class="row" id="rpc-controls">
+        <button data-act="add">➕ Serviço de receitas</button>
+        <button data-act="ask">❓ Fazer pedido</button>
+        <button data-act="ask" data-n="1">❓ Pedido inválido</button>
+      </div>
+      <label class="slider">Trabalho médio por mensagem: <b id="work-value"></b>
+        <input type="range" id="work" min="0" max="2000" step="100"><span class="mute">vale para os programas que ligar a seguir</span></label>
+      <div class="row">
+        <button data-pattern="pubsub">Publish/subscribe</button>
+        <button data-pattern="rpc">Pedido-resposta</button>
+        <button data-act="reset">🗑 Limpar tudo</button>
+      </div>
+    </section>
+  </aside>
+
+  <main>
+    <div class="now" id="now"></div>
+    <div class="stage" id="stage">
+      <div class="col"><div class="node source" id="n-src"></div></div>
+      <div class="col">
+        <div class="node broker" id="n-broker"><div id="broker-title"></div><div id="lanes"></div></div>
+        <div class="node dlq" id="n-dlq"></div>
+      </div>
+      <div class="col" id="consumers"></div>
+      <div id="dots"></div>
     </div>
-    <div class="col consumers" id="consumers"></div>
-    <div id="dots"></div>
-  </div>
-  <div class="legend"><i class="send"></i>enviada <i class="deliver"></i>entregue <i class="repeat"></i>repetida <i class="fail"></i>falhou <i class="dlq"></i>fila de erros <i class="reply"></i>resposta</div>
-  <div class="row" id="p-manual"></div>
-  <div class="metrics" id="p-metrics"></div>
-  <p class="mute" id="p-conditions"></p>
-  <div class="bottom">
-    <div><h3>O que aconteceu</h3><pre id="p-story"></pre></div>
-    <div><h3>Porquê?</h3><p id="p-why"></p><p id="p-why2"></p></div>
-  </div>
-</dialog>
+    <div class="legend" id="legend"></div>
+    <div class="stats" id="stats"></div>
+    <div class="bottom">
+      <section class="panel"><h3>📜 O que aconteceu</h3><pre id="story"></pre></section>
+      <section class="panel"><h3>💻 O código C# que está a correr</h3><div class="row" id="code-tabs"></div>
+        <div class="mute" id="code-file"></div><pre id="code"></pre></section>
+    </div>
+  </main>
+</div>
 <div class="toast" id="toast"></div>
-<script src="app.js?v=3"></script>
+<script src="lab.js?v=4"></script>
 </body>
 </html>

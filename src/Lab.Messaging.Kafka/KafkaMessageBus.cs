@@ -47,10 +47,12 @@ public sealed class KafkaMessageBus : ILabBus
     public ISubscription Subscribe(string subject, string group, Func<Envelope, CancellationToken, Task> handler)
         => Start(subject, group, handler);
 
+    #region aula:responder Responder a pedidos (lado do serviço)
     public ISubscription Respond(string subject, string group, Func<Envelope, CancellationToken, Task<Reply>> handler)
         => Start(subject, group, async (request, ct) =>
         {
             var replyTo = request.Header(MessageHeaders.ReplyTo);
+    #endregion
             var correlationId = request.Header(MessageHeaders.CorrelationId);
             if (replyTo is null || correlationId is null)
             {
@@ -86,6 +88,7 @@ public sealed class KafkaMessageBus : ILabBus
             await _producer.ProduceAsync(replyTo, message, ct);
         }, fromStart: true); // um grupo novo lê os pedidos já feitos; os expirados são ignorados acima
 
+    #region aula:pedir Fazer um pedido e esperar a resposta
     public async Task<Reply> RequestAsync(string subject, string body, TimeSpan timeout, string? key = null, CancellationToken ct = default)
     {
         await EnsureInboxAsync(ct);
@@ -116,6 +119,7 @@ public sealed class KafkaMessageBus : ILabBus
             _pending.TryRemove(correlationId, out _);
         }
     }
+    #endregion
 
     public async ValueTask DisposeAsync()
     {

@@ -9,6 +9,12 @@
     <SelfContained Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</SelfContained>
   </PropertyGroup>
 
+  <!-- O código que aparece no ecrã é o próprio ficheiro que é compilado. -->
+  <ItemGroup>
+    <EmbeddedResource Include="PulsarPlatform.cs" LogicalName="aula/PulsarPlatform.cs" />
+    <EmbeddedResource Include="..\..\src\Lab.Messaging.Pulsar\PulsarMessageBus.cs" LogicalName="aula/PulsarMessageBus.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Lab.Web.Common\Lab.Web.Common.csproj" />
     <ProjectReference Include="..\..\src\Lab.Messaging.Pulsar\Lab.Messaging.Pulsar.csproj" />

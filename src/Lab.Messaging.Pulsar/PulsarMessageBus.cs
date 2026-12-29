@@ -41,10 +41,12 @@ public sealed class PulsarMessageBus : ILabBus
     public ISubscription Subscribe(string subject, string group, Func<Envelope, CancellationToken, Task> handler)
         => Start(subject, group, handler, _o.StartFromEarliest, _o.PeriodicAck);
 
+    #region aula:responder Responder a pedidos (lado do serviço)
     public ISubscription Respond(string subject, string group, Func<Envelope, CancellationToken, Task<Reply>> handler)
         => Start(subject, group, async (request, ct) =>
         {
             var replyTo = request.Header(MessageHeaders.ReplyTo);
+    #endregion
             var correlationId = request.Header(MessageHeaders.CorrelationId);
             if (replyTo is null || correlationId is null)
             {
@@ -78,6 +80,7 @@ public sealed class PulsarMessageBus : ILabBus
                 (MessageHeaders.Status, reply.Status.ToString()));
         }, fromStart: true, periodicAck: false);
 
+    #region aula:pedir Fazer um pedido e esperar a resposta
     public async Task<Reply> RequestAsync(string subject, string body, TimeSpan timeout, string? key = null, CancellationToken ct = default)
     {
         await EnsureInboxAsync(ct);
@@ -106,6 +109,7 @@ public sealed class PulsarMessageBus : ILabBus
             _pending.TryRemove(correlationId, out _);
         }
     }
+    #endregion
 
     public ValueTask DisposeAsync() => new(CloseAsync(abandon: false));
 

@@ -11,7 +11,7 @@ namespace Lab.Messaging.Web;
 public static class LabHost
 {
     public static void Run(string[] args, string url, Func<IConfiguration, ILabBroker> broker,
-        Func<IConfiguration, NativeLab> native)
+        Func<IConfiguration, NativeLab> native, Func<IConfiguration, ILabPlatform> platform)
     {
         // A raiz é a pasta da aplicação, para o appsettings.json ser encontrado de qualquer sítio.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = AppContext.BaseDirectory });
@@ -19,7 +19,7 @@ public static class LabHost
         // O mesmo executável serve de consumidor à parte (ver Worker).
         if (builder.Configuration["worker"] == "true")
         {
-            Worker.RunAsync(builder.Configuration, broker(builder.Configuration)).GetAwaiter().GetResult();
+            Worker.RunAsync(builder.Configuration, broker(builder.Configuration), platform(builder.Configuration)).GetAwaiter().GetResult();
             return;
         }
 
@@ -28,6 +28,8 @@ public static class LabHost
         builder.Services.AddSingleton(_ => native(builder.Configuration));
         builder.Services.AddSingleton<Hub>();
         builder.Services.AddSingleton<Scenarios>();
+        builder.Services.AddSingleton(_ => platform(builder.Configuration));
+        builder.Services.AddSingleton<LabSession>();
 
         var app = builder.Build();
 
@@ -86,8 +88,14 @@ public static class LabHost
         api.MapPost("/clean", (Scenarios r) => Do(r.CleanAsync));
         api.MapPost("/manual/{action}", (string action, string? name, Scenarios r) => Do(() => r.ManualAsync(action, name)));
 
+        api.MapGet("/lab", (LabSession lab) => lab.State());
+        api.MapGet("/lab/code", () => CodeSnippets.All());
+        api.MapPost("/lab/{action}", (string action, string? name, string? mode, int? n, LabSession lab)
+            => Do(() => lab.DoAsync(action, name, mode, n ?? 0)));
+
         Console.WriteLine($"Laboratório {app.Services.GetRequiredService<ILabBroker>().Name}: {url}  (Ctrl+C para sair)");
         app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<Hub>().DisposeAsync().AsTask().Wait());
+        app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<LabSession>().DisposeAsync().AsTask().Wait());
         app.Run();
     }
 }

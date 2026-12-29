@@ -24,8 +24,23 @@ public static class Worker
         lock (Output) Console.Out.WriteLine(JsonSerializer.Serialize(line, Json));
     }
 
-    public static async Task RunAsync(IConfiguration config, ILabBroker broker)
+    public static async Task RunAsync(IConfiguration config, ILabBroker broker, ILabPlatform platform)
     {
+        if (config["kind"] == "lab")
+        {
+            var commands = System.Threading.Channels.Channel.CreateUnbounded<string>();
+            using var stop = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                while (await Console.In.ReadLineAsync() is { } command && command != "sair") commands.Writer.TryWrite(command);
+                stop.Cancel();
+            });
+            var settings = new ConsumerSettings(config["env"]!, config["name"]!, config["subject"]!, config["group"]!,
+                config["mode"]!, int.Parse(config["work"] ?? "0"));
+            await platform.ConsumeAsync(settings, Emit, commands.Reader, stop.Token);
+            return;
+        }
+
         var env = config["env"]!;
         var name = config["name"]!;
         var subject = config["subject"]!;

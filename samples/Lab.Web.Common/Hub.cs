@@ -39,7 +39,7 @@ public sealed class Hub(ILabBroker broker) : IAsyncDisposable
         public long Count;
         public readonly List<string> Last = [];
         public HashSet<string> Keys { get; } = [];
-        public bool Alive => Status is "a ligar" or "ativo";
+        public bool Alive => Status is not ("morto" or "saiu" or "congelado");
     }
 
     public Member[] Members
@@ -84,12 +84,13 @@ public sealed class Hub(ILabBroker broker) : IAsyncDisposable
 
     public void CountSent() => Interlocked.Increment(ref _sent);
 
-    public Member Start(string label, string group, string subject, bool respond = false, int workMs = 0)
+    public Member Start(string label, string group, string subject, bool respond = false, int workMs = 0, string? mode = null)
     {
         string name;
         lock (_gate) name = $"{label}{_members.Count(m => m.Label == label) + 1}";
         var process = Worker.Start(["--env", _env, "--name", name, "--subject", subject, "--group", Groups.GetValueOrDefault(group, group),
-            "--kind", respond ? "resp" : "sub", "--work", workMs.ToString()]);
+            "--kind", mode is not null ? "lab" : respond ? "resp" : "sub", "--work", workMs.ToString(),
+            "--mode", mode ?? "-"]);
         var member = new Member { Name = name, Group = group, Label = label, Process = process };
         lock (_gate) _members.Add(member);
         Say($"arrancou o programa {name} (processo {process.Id})");
@@ -127,19 +128,35 @@ public sealed class Hub(ILabBroker broker) : IAsyncDisposable
         var from = broker.HasPartitions && lane >= 0 ? $"lane-{lane}" : "broker";
         switch (line.T)
         {
+            case "status":
+                if (member.Status is not ("morto" or "congelado" or "saiu") && member.Status != line.Text)
+                {
+                    member.Status = line.Text ?? member.Status;
+                    Say($"{member.Name}: {(line.Text == "recusado" ? "recusado pelo broker (continua a tentar)" : line.Text)}");
+                }
+
+                break;
+            case "log":
+                Say($"{member.Name}: {line.Text}");
+                break;
             case "part":
                 member.Status = "ativo";
-                if (broker.HasPartitions) member.Partitions = member.Partitions.Union(line.Partitions ?? []).Order().ToArray();
+                if (broker.HasPartitions)
+                {
+                    member.Partitions = member.Partitions.Union(line.Partitions ?? []).Order().ToArray();
+                    Say($"{member.Name} ficou com {(member.Partitions.Length == 0 ? "nenhuma partição (parado)" : "as partições " + string.Join(",", member.Partitions))}");
+                }
                 break;
             case "revoked":
                 member.Partitions = member.Partitions.Except(line.Partitions ?? []).ToArray();
+                if (line.Partitions is { Length: > 0 }) Say($"{member.Name} largou as partições {string.Join(",", line.Partitions)}");
                 break;
             case "msg":
                 member.Count++;
                 var repeated = line.Id is not null && !_seen.Add($"{member.Group}|{line.Id}");
                 if (line.Key is not null) member.Keys.Add(line.Key);
                 member.Last.Insert(0, $"{line.Body}{(repeated ? "  (repetida)" : "")}");
-                if (member.Last.Count > 5) member.Last.RemoveAt(5);
+                if (member.Last.Count > 14) member.Last.RemoveAt(14);
                 Event(repeated ? "repeat" : "deliver", from, member.Name, line.Key ?? "");
                 break;
             case "fail":

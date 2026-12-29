@@ -15,12 +15,16 @@ dotnet run --project samples/Lab.Kafka.Web    # http://localhost:5090
 dotnet run --project samples/Lab.Pulsar.Web   # http://localhost:5091
 ```
 
-Cada uma tem uma página com seis blocos (mais extras). Cada bloco abre uma janela: carregar em **Executar**
-e ver as mensagens a circular. `/dashboard.html`, em qualquer das duas, compara os últimos resultados
+Cada uma tem três páginas:
+
+- **Laboratório** (`/`): lições passo a passo e controlos à mão (modo de leitura, ligar, enviar, matar, bloquear),
+  com o código C# que está a correr. Esse código é o dos ficheiros `KafkaPlatform.cs` / `PulsarPlatform.cs`.
+- **Medições** (`/medicoes.html`): seis medições automáticas.
+- **Comparação**: `/dashboard.html`, em qualquer das duas, compara os últimos resultados
 (guardados em `%LOCALAPPDATA%\LabMensagens`). Os topics são criados automaticamente.
 
-Nos cenários 1 a 4 cada consumidor é um processo à parte, que é mesmo morto ou congelado.
-Os cenários 5 e extra correm dentro da própria aplicação.
+No laboratório e nas medições 1 a 4 cada consumidor é um processo à parte, que é mesmo morto ou congelado.
+A medição 5 e os extras correm dentro da própria aplicação.
 
 Teste de carga na consola:
 

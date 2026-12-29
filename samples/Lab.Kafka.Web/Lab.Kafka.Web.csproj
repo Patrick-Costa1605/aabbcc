@@ -9,6 +9,12 @@
     <SelfContained Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</SelfContained>
   </PropertyGroup>
 
+  <!-- O código que aparece no ecrã é o próprio ficheiro que é compilado. -->
+  <ItemGroup>
+    <EmbeddedResource Include="KafkaPlatform.cs" LogicalName="aula/KafkaPlatform.cs" />
+    <EmbeddedResource Include="..\..\src\Lab.Messaging.Kafka\KafkaMessageBus.cs" LogicalName="aula/KafkaMessageBus.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Lab.Web.Common\Lab.Web.Common.csproj" />
     <ProjectReference Include="..\..\src\Lab.Messaging.Kafka\Lab.Messaging.Kafka.csproj" />
