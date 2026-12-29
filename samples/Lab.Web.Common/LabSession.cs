@@ -505,7 +505,7 @@ public sealed class LabSession : IDisposable
             await InstanceAsync(target, frozen ? "bloquear" : "desligar", 0);
             await UntilAsync(120, () => _groups[Monitorizacao].Failure is null ? "ok" : null);
         }
-        finally { _measuring = false; }
+        finally { _measuring = false; _interval = 500; }
 
         await ResetAsync();
     }
