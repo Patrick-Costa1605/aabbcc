@@ -7,9 +7,8 @@ const APP = {
   lotes: ["Configuração de Lotes", "Diz a cada máquina como produzir o lote"],
 };
 const KEY_COLOR = { "WB-07": "#C8553D", "DA-01": "#2A7F8E", "TST-02": "#6B5CA5", "WB-08": "#C08A1E", "WB-09": "#3F7D3A", "DA-03": "#B0487F" };
-const STATE = { "a ligar": "a ligar...", ativo: "", "em espera": "de reserva", recusada: "não entrou", desligada: "desligada", bloqueada: "bloqueada" };
+const STATE = { "a ligar": "a ligar...", ativo: "ativa", "em espera": "de reserva", recusada: "não entrou", desligada: "desligada", bloqueada: "bloqueada" };
 let state = null;
-let starting = false;
 
 const n = (v) => Number(v).toLocaleString("pt-PT");
 const count = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
@@ -35,18 +34,21 @@ const act = (i, action, text, cls = "", value = "") =>
   `<button class="${cls}" data-instance="${esc(i.name)}" data-action="${action}" data-n="${value}">${text}</button>`;
 
 function actions(i) {
-  if (!alive(i)) return `<button class="btn" data-again="${esc(i.name)}" data-group-of="${i.group}">Ligar outra</button>`;
-  const extra = i.group !== "lotes" ? "" : `${act(i, "atraso", "Responder depressa", i.delayMs === 0 ? "on" : "", 0)}${act(i, "atraso", "Demorar 1 s", i.delayMs === 1000 ? "on" : "", 1000)}
-    ${act(i, "atraso", "Demorar 4 s", i.delayMs === 4000 ? "on" : "", 4000)}${act(i, "erro", "Responder com erro", i.failing ? "on" : "", i.failing ? 0 : 1)}<hr>`;
-  return `<details class="pop"><summary aria-label="Ações de ${esc(i.name)}">Ações</summary><div>${extra}${act(i, "sair", "Sair e avisar")}${act(i, "desligar", "Desligar de repente")}${act(i, "bloquear", "Bloquear")}</div></details>`;
+  if (!alive(i)) return act(i, "retirar", "Retirar");
+  return act(i, "sair", "Sair") + act(i, "desligar", "Desligar de repente") + act(i, "bloquear", "Bloquear");
+}
+
+function service(i) {
+  if (!alive(i)) return "";
+  const speed = [[0, "normal"], [1000, "1 s"], [4000, "4 s"]].map(([ms, t]) => act(i, "atraso", t, i.delayMs === ms ? "on" : "", ms)).join("");
+  return `<span class="opt">Demora <span class="seg">${speed}</span></span>
+    <label class="opt"><input type="checkbox" data-fail="${esc(i.name)}" ${i.failing ? "checked" : ""}> Responde com erro</label>`;
 }
 
 function numbers(i) {
   const parts = [`${count(i.count, i.group === "lotes" ? "resposta" : "mensagem", i.group === "lotes" ? "respostas" : "mensagens")}`];
   if (i.partitions && i.partitions !== "nenhuma") parts.push(`${i.partitions.includes(",") ? "partições" : "partição"} ${esc(i.partitions)}`);
-  if (i.partitions === "nenhuma") parts.push("de reserva");
-  if (i.delayMs) parts.push(`<span class="warn">demora ${i.delayMs / 1000} s</span>`);
-  if (i.failing) parts.push(`<span class="warn">responde com erro</span>`);
+  if (i.partitions === "nenhuma") parts.push("sem partições");
   return parts.map((p) => `<span>${p}</span>`).join("");
 }
 
@@ -54,8 +56,8 @@ function messages(i) {
   return i.last.map((l) => {
     // "WB-07 #44 A produzir · p1@15": máquina, número, conteúdo e, no Kafka, partição e posição.
     const [, key, number, content, where] = l.text.match(/^(\S+) (\S+) (.*?)(?: · (\S+))?$/) || [null, l.text, "", "", ""];
-    const tip = `Mensagem ${number}${where ? `\nPartição e posição: ${where}` : ""}${l.repeated ? "\nJá tinha sido recebida" : ""}`;
-    return `<span class="msg" title="${esc(tip)}"><i style="background:${KEY_COLOR[key] || "#8a919c"}"></i><b>${esc(key)}</b> ${content === "ERRO" ? "mensagem com erro" : esc(content)}${l.repeated ? ` <em class="warn">repetida</em>` : ""}</span>`;
+    const tip = `${key} ${number} ${content}${where ? `\nPartição e posição: ${where}` : ""}${l.repeated ? "\nJá tinha sido recebida" : ""}`;
+    return `<span class="msg" title="${esc(tip)}"><i style="background:${KEY_COLOR[key] || "#8a919c"}"></i><b>${esc(key)}</b> <u>${esc(number)}</u> ${content === "ERRO" ? "mensagem com erro" : esc(content)}${l.repeated ? ` <em class="warn">repetida</em>` : ""}</span>`;
   }).join("");
 }
 
@@ -75,15 +77,16 @@ function renderApp(group, summary) {
     if (!row) {
       row = document.createElement("div");
       row.dataset.name = i.name;
-      row.innerHTML = `<i class="light"></i><b class="name">${esc(i.name)}</b><span class="nums"></span><span class="state"></span><span class="acts"></span>${group === "lotes" ? "" : `<div class="msgs"></div>`}`;
+      row.innerHTML = `<div class="card-h"><b class="name">${esc(i.name)}</b><span class="state"></span></div><div class="nums"></div><div class="${group === "lotes" ? "service" : "msgs"}"></div><div class="acts"></div>`;
       rows.appendChild(row);
     }
-    const cls = `inst ${i.status.replace(" ", "-")}`;
+    const cls = `card ${i.status.replace(" ", "-")}`;
     if (row.className !== cls) row.className = cls;
     set(row.querySelector(".state"), STATE[i.status] ?? esc(i.status));
     set(row.querySelector(".nums"), numbers(i));
     set(row.querySelector(".acts"), actions(i));
-    if (group !== "lotes") set(row.querySelector(".msgs"), messages(i));
+    if (group === "lotes") set(row.querySelector(".service"), service(i));
+    else set(row.querySelector(".msgs"), messages(i));
   }
 }
 
@@ -114,7 +117,7 @@ function result(r) {
   const [text, who] = r.detail.replace(" (inclui abrir a ligação)", "").split(" · ");
   const answer = r.status === "ok" ? esc(text) : r.status === "erro" ? `Erro: ${esc(text)}` : "Sem resposta a tempo";
   const time = r.ms >= 1000 ? `${(r.ms / 1000).toLocaleString("pt-PT", { maximumFractionDigits: 1 })} s` : `${n(r.ms)} ms`;
-  return `<tr class="${r.status}"><td>${esc(r.body.replace("INVALIDO", "(errada)"))}</td><td>${answer}</td><td>${esc(who || "")}</td><td class="num"${r.detail.includes("ligação") ? ` title="O primeiro pedido também abre a ligação"` : ""}>${time}</td></tr>`;
+  return `<tr class="${r.status}"><td>${esc(r.body.replace("INVALIDO", "(inválido)"))}</td><td>${answer}</td><td>${esc(who || "")}</td><td class="num"${r.detail.includes("ligação") ? ` title="O primeiro pedido também abre a ligação"` : ""}>${time}</td></tr>`;
 }
 
 function render(s) {
@@ -122,7 +125,6 @@ function render(s) {
   const kafka = s.broker === "Kafka";
   document.body.dataset.platform = s.broker;
   document.title = `${s.broker} · Laboratório de mensagens`;
-  document.querySelectorAll(".broker").forEach((e) => { e.textContent = s.broker; });
   document.querySelectorAll("[data-app]").forEach((a) => a.classList.toggle("on", a.dataset.app === s.broker));
   set($("#envs"), s.environments.slice().sort((a) => (a === "Teste" ? -1 : 1)).map((e) => `<button data-env="${esc(e)}">${esc(ENV[e] || e)}</button>`).join(""));
   mark("[data-env]", (b) => b.dataset.env === s.env);
@@ -131,16 +133,8 @@ function render(s) {
   $("#conn span").textContent = s.connected === true ? "Ligado" : s.connected === false ? `Sem ligação a ${s.address}` : "A ligar...";
 
   const p = s.publish, q = s.requests;
-  const empty = !starting && !s.instances.length && !p.sent && !q.last.length;
-  $("#intro").hidden = !empty;
-  $("#lab").hidden = empty;
-  $("#reset").hidden = empty;
-  if (empty) return;
-
   const mode = s.modes.find((m) => m.id === s.mode);
-  // No Pulsar o modo muda tudo o que se vê; no Kafka quase não se nota e fica nas opções.
-  if (kafka && $("#mode-box").parentElement.id !== "more-pub") $("#more-pub").prepend($("#mode-box"));
-  $("#mode-label").textContent = kafka ? "Repartição" : "Modo";
+  $("#mode-label").textContent = kafka ? "Repartição" : "Subscrição";
   set($("#modes"), s.modes.map((m) => `<button data-mode="${m.id}">${esc(m.name)}</button>`).join(""));
   mark("[data-mode]", (b) => b.dataset.mode === s.mode);
   mark("[data-commit]", (b) => b.dataset.commit === s.commit);
@@ -151,14 +145,12 @@ function render(s) {
   $("#publish").textContent = p.running ? "Parar" : "Publicar";
   $("#publish").classList.toggle("stop", p.running);
   mark("#rate button", (b) => Number(b.dataset.ms) === p.intervalMs);
-  $("#burst").classList.toggle("on", p.intervalMs < 300);
   set($("#sent"), `${count(p.sent, "mensagem enviada", "mensagens enviadas")}${p.deadLetters ? `, <span class="warn">${n(p.deadLetters)} na fila de erros</span>` : ""}`);
   now("#pub-legend", p.legend);
   for (const g of ["monitorizacao", "avarias"]) renderApp(g, groupSummary(p.groups.find((x) => x.name === g)));
 
-  $("#request").textContent = q.running ? "Parar" : "Perguntar";
+  $("#request").textContent = q.running ? "Parar" : "Enviar pedidos";
   $("#request").classList.toggle("stop", q.running);
-  $("#slow").classList.toggle("on", of("lotes").some((i) => i.delayMs));
   now("#req-legend", q.legend);
   const answered = [];
   if (q.ok) answered.push(count(q.ok, "resposta", "respostas"));
@@ -172,42 +164,6 @@ function render(s) {
 
 /* ---------- ações ---------- */
 
-async function example() {
-  starting = true;
-  render(state);
-  let ok = true;
-  for (const url of ["add/monitorizacao", "add/monitorizacao", "add/avarias", "add/lotes", "add/lotes", "publish/500"]) ok = ok && await post(`/api/${url}`);
-  starting = false;
-  await refresh();
-}
-
-function ask(count, invalid) {
-  if (state.requests.running) return post("/api/requests?count=0&timeout=0&invalid=false");
-  return post(`/api/requests?count=${count}&timeout=${$("#req-timeout .on").dataset.v}&invalid=${invalid}`);
-}
-
-async function whatIf(action) {
-  const active = of("monitorizacao").filter((i) => i.status === "ativo" && i.partitions !== "nenhuma" && i.count > 0);
-  const others = of("monitorizacao").filter(alive).length > 1;
-  if (!active.length || !others) { toast("É preciso haver duas instâncias da Monitorização da Fábrica, para uma poder assumir o trabalho da outra."); return; }
-  const target = active.reduce((a, b) => (b.count > a.count ? b : a));
-  await post(`/api/instance/${target.name}/${action}`);
-}
-
-async function slow() {
-  const services = of("lotes").filter(alive);
-  if (!services.length) { toast("Junte primeiro uma instância da Configuração de Lotes."); return; }
-  const on = !services.some((i) => i.delayMs);
-  for (const i of services) await post(`/api/instance/${i.name}/atraso?n=${on ? 4000 : 0}`);
-  if (on && !state.requests.running) await ask(5, false);
-}
-
-async function burst() {
-  const fast = state.publish.intervalMs < 300;
-  await post(`/api/rate/${fast ? 500 : 150}`);
-  if (!fast && !state.publish.running) await post("/api/publish/150");
-}
-
 function action(b) {
   const d = b.dataset;
   if (d.env) {
@@ -220,26 +176,19 @@ function action(b) {
   if (d.ms) return post(`/api/rate/${d.ms}`);
   if (d.send) return post(`/api/send/${d.send}`);
   if (d.add) return post(`/api/add/${d.add}`);
-  if (d.again) return post(`/api/instance/${d.again}/retirar`).then(() => post(`/api/add/${d.groupOf}`));
-  if (d.if) return whatIf(d.if);
-  if (d.instance) { b.closest("details").open = false; return post(`/api/instance/${d.instance}/${d.action}?n=${d.n || 0}`); }
+  if (d.instance) return post(`/api/instance/${d.instance}/${d.action}?n=${d.n || 0}`);
   if (d.v) { mark("#req-timeout button", (x) => x === b); return null; }
   switch (b.id) {
-    case "example": return example();
     case "publish": return post(`/api/publish/${state.publish.running ? 0 : state.publish.intervalMs}`);
-    case "burst": return burst();
     case "rewind": return post("/api/rewind");
     case "reset": return post("/api/reset");
-    case "request": return ask(Number($("#req-count").value) || 10, false);
-    case "invalid": return ask(4, true);
-    case "slow": return slow();
+    case "request": return post(state.requests.running ? "/api/requests?count=0&timeout=0&invalid=false"
+      : `/api/requests?count=${Number($("#req-count").value) || 10}&timeout=${$("#req-timeout .on").dataset.v}&invalid=${$("#req-invalid").checked}`);
     default: return null;
   }
 }
 
 document.addEventListener("click", async (ev) => {
-  // Um menu de ações aberto de cada vez.
-  document.querySelectorAll(".pop[open]").forEach((d) => d.contains(ev.target) || (d.open = false));
   const b = ev.target.closest("button");
   if (!b || !state) return;
   const work = action(b);
@@ -248,7 +197,10 @@ document.addEventListener("click", async (ev) => {
   b.disabled = true;
   try { await work; } finally { b.disabled = false; b.classList.remove("busy"); }
 });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") document.querySelectorAll(".pop[open]").forEach((d) => { d.open = false; }); });
+document.addEventListener("change", (ev) => {
+  const name = ev.target.dataset.fail;
+  if (name) post(`/api/instance/${name}/erro?n=${ev.target.checked ? 1 : 0}`);
+});
 
 async function refresh() {
   try {

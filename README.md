@@ -17,8 +17,8 @@ dotnet run --project samples/Lab.Pulsar.Web   # http://localhost:5091
 
 Cada uma tem duas páginas:
 
-- **Laboratório** (`/`): publicação ("As máquinas avisam") e pedido-resposta ("As máquinas perguntam") lado a lado.
-  Os botões "E se..." provocam falhas, erros e excesso de mensagens. O modo de leitura e o resto estão em "Mais opções". A frase no topo de cada
+- **Laboratório** (`/`): publicação e pedido-resposta lado a lado, tudo manual: juntar instâncias, escolher o modo de
+  leitura, publicar, enviar com erro, e fazer sair, desligar de repente ou bloquear cada instância. A frase no topo de cada
   painel explica o que está a acontecer. Cada instância é um processo à parte, que é mesmo morto ou congelado.
 - **Comparação** (`/comparacao.html`): mede as duas plataformas com o mesmo teste e mostra os resultados lado a lado.
   As duas aplicações têm de estar abertas. Demora cerca de 3 minutos e inclui desligar e bloquear um programa em cada uma.

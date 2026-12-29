@@ -57,7 +57,7 @@ public sealed class LabSession : IDisposable
     private long _dead, _ok, _errors, _timeouts;
     private int _sequence, _lot, _interval = 500;
     private bool? _connected;
-    private bool _ready;
+    private bool _ready, _measuring;
     private string _mode, _commit = "auto";
     private ILabSender? _sender;
     private ILabBus? _requester;
@@ -450,12 +450,15 @@ public sealed class LabSession : IDisposable
         {
             group.Failure = null;
             var seconds = Math.Round(Stopwatch.GetElapsedTime(failure.Since).TotalSeconds, 1);
-            var text = $"assumiu o trabalho de {failure.Who.Name} ao fim de {seconds.ToString("0.0", Pt)} s";
+            // Enviada depois da falha e recebida logo: a troca já estava feita, só faltava haver uma mensagem.
+            var waited = sentAt > failure.Since && Stopwatch.GetElapsedTime(sentAt).TotalSeconds < 0.5;
+            var text = $"assumiu o trabalho de {failure.Who.Name} {(waited ? "em menos de" : "ao fim de")} {seconds.ToString("0.0", Pt)} s";
             Log(i.Name, text, "ok");
             Tell(i.App, $"{i.Name} {text}." + (Kafka && _commit == "auto"
                 ? $" Nada se perdeu, mas algumas mensagens podem chegar repetidas."
                 : $" Nada se perdeu."), "ok", 12);
-            ResultStore.Save(_broker.Name, failure.Frozen ? "recuperacao_bloqueada" : "recuperacao_desligada",
+            // O que se faz à mão no laboratório não mexe na comparação.
+            if (_measuring) ResultStore.Save(_broker.Name, failure.Frozen ? "recuperacao_bloqueada" : "recuperacao_desligada",
                 new(seconds, null, null, Env, $"modo {_platform.Modes.First(m => m.Id == _mode).Name}", DateTimeOffset.Now));
         }
 
@@ -496,8 +499,14 @@ public sealed class LabSession : IDisposable
         // Espera que as duas estejam ligadas e que a que vai falhar tenha trabalho seu.
         var target = await UntilAsync(40, () => _instances.All(i => i.Status is "ativo" or "em espera" or "recusada")
             ? _groups[Monitorizacao].Owner.Values.GroupBy(i => i).Where(g => g.Key.Count >= 5).MaxBy(g => g.Count())?.Key.Name : null);
-        await InstanceAsync(target, frozen ? "bloquear" : "desligar", 0);
-        await UntilAsync(120, () => _groups[Monitorizacao].Failure is null ? "ok" : null);
+        _measuring = true;
+        try
+        {
+            await InstanceAsync(target, frozen ? "bloquear" : "desligar", 0);
+            await UntilAsync(120, () => _groups[Monitorizacao].Failure is null ? "ok" : null);
+        }
+        finally { _measuring = false; }
+
         await ResetAsync();
     }
 
