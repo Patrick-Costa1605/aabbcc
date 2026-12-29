@@ -88,36 +88,55 @@ td { padding:.2rem .7rem .2rem 0; }
 .toast.show { opacity:1; }
 
 /* ---------- comparação ---------- */
-.page { max-width:74rem; margin:0 auto; padding:1.4rem 1.2rem 3rem; display:grid; grid-template-columns:minmax(0, 1fr); gap:1.1rem; }
-.page h1 { font-size:1.55rem; line-height:1.3; font-weight:600; min-height:2rem; }
-.page section { background:var(--panel); border:1px solid var(--line); border-radius:3px; padding:1.2rem 1.5rem; }
-.page h2 { font-size:1.25rem; }
-.answer { font-size:1.1rem; color:var(--muted); margin:.3rem 0 1.4rem; }
-.page .top .btn.primary, #measure { background:var(--text); border-color:var(--text); }
+.page { max-width:74rem; margin:0 auto; padding:.8rem 1.2rem 2rem; display:grid; grid-template-columns:minmax(0, 1fr); gap:.8rem; }
+.page section { background:var(--panel); border:1px solid var(--line); border-radius:3px; padding:1rem 1.4rem; display:flex; flex-direction:column; gap:.8rem; }
+.page h4 { margin:0; font-size:1rem; font-weight:400; color:var(--muted); }
+.answer { color:var(--muted); margin:-.4rem 0 0; }
+#measure { background:var(--text); border-color:var(--text); }
 .top:has(~ .page) .menu a.on { color:var(--text); }
-.calc { display:flex; flex-wrap:wrap; gap:.7rem 2.5rem; margin-bottom:1.3rem; }
-.calc label { display:flex; align-items:center; gap:.7rem; }
-.calc input[type=range] { width:min(20rem, 45vw); accent-color:var(--text); } .calc output { font-weight:600; min-width:3.6rem; }
-.set { display:grid; grid-template-columns:15rem minmax(0, 1fr); gap:.3rem 1.2rem; align-items:center; }
-.set + .set { margin-top:1.3rem; }
-.set h3 { font-weight:400; }
-.bar { display:grid; grid-template-columns:3.8rem minmax(0, 1fr); gap:.7rem; align-items:center; }
-.track { position:relative; display:flex; align-items:center; gap:.7rem; padding:.18rem 0; white-space:nowrap; }
-.track i { display:block; height:1.25rem; border-radius:0; min-width:3px; flex:none; transition:width .25s; }
-.track b { font-size:1.15rem; } .track small { color:var(--muted); font-size:1rem; }
-.kafka i { background:var(--kafka); } .pulsar i { background:var(--pulsar-bar); }
-.gauge u { flex:0 1 55%; background:#e8eaee; border-radius:0; } .gauge.over i { background:var(--bad); } .gauge.over b { color:var(--bad); }
-.axis { margin-top:.4rem !important; } .axis .track { height:1.8rem; border-top:1px solid var(--edge); }
-.axis em { position:absolute; top:.35rem; transform:translateX(-100%); font-style:normal; color:var(--muted); padding-right:.4rem; border-right:1px solid var(--edge); }
+.tabs { flex-wrap:wrap; justify-self:start; row-gap:.3rem; }
+.two { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem 1.6rem; align-items:start; }
+.two > div { min-width:0; } .two h3 { margin-bottom:.4rem; }
+.side { border:1px solid var(--line); border-radius:3px; padding:.6rem .9rem .7rem; height:100%; }
+.side h3 { font-size:1.05rem; } .side.kafka h3 { color:var(--kafka); } .side.pulsar h3 { color:var(--pulsar); }
+.side ul, .take ul { margin:0; padding-left:1.2rem; }
+.flow { display:grid; gap:.25rem; }
+.wire { display:grid; grid-template-columns:minmax(0, 1fr) 2rem minmax(0, 1fr); align-items:center; }
+.side .wire i { height:1px; background:var(--edge); }
+.box { border:1px solid var(--edge); border-radius:3px; padding:.1rem .55rem; text-align:center; }
+.box.idle { border-style:dashed; color:var(--muted); }
+.stack { display:grid; gap:.35rem; }
+.node { border:1px solid var(--edge); border-radius:3px; padding:.3rem .7rem; }
+.node h4 { color:var(--text); font-weight:600; }
 .scroll { overflow-x:auto; }
-.diff { margin-top:.8rem; } .diff td, .diff th { padding:.6rem 1.2rem .6rem 0; vertical-align:top; } .diff tr + tr td { border-top:1px solid var(--line); }
+.diff td, .diff th { padding:.32rem 1.2rem .32rem 0; vertical-align:top; } .diff tr + tr td { border-top:1px solid var(--line); }
 .diff td:first-child { font-weight:600; }
-.page .more { padding:0 .2rem; } .page .more ul { padding-left:1.2rem; display:grid; gap:.4rem; max-width:62rem; color:var(--muted); }
-#numbers .diff td { padding:.3rem 1.2rem .3rem 0; } #numbers .diff td:first-child { font-weight:400; } #numbers small { color:var(--muted); font-size:1em; }
+.take { background:#f3f4f6; border:1px solid var(--line); border-radius:3px; padding:.55rem .9rem; display:grid; gap:.3rem; }
+.take.plain { align-self:center; }
+.take b { margin-right:.4rem; }
+.src { color:var(--muted); }
+.tag { display:inline-block; font-size:.85rem; font-weight:400; border:1px solid var(--edge); border-radius:3px; padding:0 .35rem; color:var(--muted); white-space:nowrap; vertical-align:1px; }
+.tag.m { border-color:var(--ok); color:var(--ok); } .tag.n { border-color:var(--warn); color:var(--warn); }
+.no { color:var(--bad); }
+.calc { display:flex; flex-wrap:wrap; gap:.5rem 1.5rem; }
+.calc label { display:flex; align-items:center; gap:.6rem; }
+.calc input[type=number] { width:6rem; }
+.set { display:grid; gap:.1rem; }
+.set + .set { margin-top:.6rem; }
+.set h3 { font-weight:400; font-size:1rem; margin:0; } .set h3:empty { display:none; }
+.bar { display:grid; grid-template-columns:3.8rem minmax(0, 1fr); gap:.7rem; align-items:center; }
+.track { display:flex; align-items:center; gap:.7rem; padding:.12rem 0; white-space:nowrap; }
+.track i { display:block; height:1.1rem; min-width:3px; flex:none; transition:width .25s; }
+.track b { font-size:1.1rem; } .track small { color:var(--muted); font-size:1rem; }
+.kafka i { background:var(--kafka); } .pulsar i { background:var(--pulsar-bar); }
+.gauge u { flex:0 1 45%; background:#e8eaee; } .gauge.over i { background:var(--bad); } .gauge.over b { color:var(--bad); }
+.page .more > div { padding-top:.5rem; }
+#numbers .diff td { padding:.25rem 1.2rem .25rem 0; } #numbers .diff td:first-child { font-weight:400; } #numbers small { color:var(--muted); font-size:1em; }
 
 @media (max-width:1079px) { .grid { grid-template-columns:minmax(0, 1fr); } }
 @media (max-width:760px) {
-  .set { grid-template-columns:minmax(0, 1fr); } .axis > span { display:none; }
-  .page section { padding:1rem; } .grid { padding:.5rem; }
+  .two { grid-template-columns:minmax(0, 1fr); }
+  .page section { padding:.9rem; } .grid { padding:.5rem; }
   .gauge .track { flex-wrap:wrap; gap:.1rem .6rem; } .gauge u { flex-basis:100%; }
+  .diff td, .diff th { padding-right:.6rem; }
 }
