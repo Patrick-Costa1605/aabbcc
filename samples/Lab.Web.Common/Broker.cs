@@ -4,6 +4,7 @@ namespace Lab.Messaging.Web;
 public sealed record BusSpec(string Name)
 {
     public bool PeriodicAck { get; init; }
+    public int RetryDelayMs { get; init; } = 500;
     public Action<string>? Log { get; init; }
     public Action<string, Envelope, string>? DeadLettered { get; init; }
     public Action<IReadOnlyList<int>>? Assigned { get; init; }
@@ -22,6 +23,11 @@ public interface ILabBroker
     string Address(string env);
     ILabBus CreateBus(string env, BusSpec spec);
     Task<IReadOnlyList<string>> EnsureAsync(string env, IReadOnlyList<string> topics);
+
+    /// <summary>
+    /// Nome de um grupo sem nada por ler, para um cenário não receber o que outro publicou antes.
+    /// </summary>
+    Task<string> FreshGroupAsync(string env, string topic, string group);
 
     /// <summary>Por topic: número de partições (Kafka) ou 1 (Pulsar); 0 se não existir.</summary>
     Task<Dictionary<string, int>> DescribeAsync(string env, IReadOnlyList<string> topics);

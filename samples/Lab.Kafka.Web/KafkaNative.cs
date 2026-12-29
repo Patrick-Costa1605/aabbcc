@@ -35,8 +35,11 @@ public sealed class KafkaNative(IConfiguration config) : NativeLab
         }).Build();
     }
 
-    protected override Task PublishAsync(string body, string key, int? delaySeconds)
-        => _producer!.ProduceAsync(Topic, new Message<string, string> { Key = key, Value = body });
+    protected override async Task PublishAsync(string body, string key, int? delaySeconds)
+    {
+        var sent = await _producer!.ProduceAsync(Topic, new Message<string, string> { Key = key, Value = body });
+        CountLane(sent.Partition.Value);
+    }
 
     protected override Task<NativeConsumer> CreateConsumerAsync(string name)
     {

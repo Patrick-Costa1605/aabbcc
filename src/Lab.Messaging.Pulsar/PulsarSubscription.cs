@@ -17,6 +17,7 @@ internal sealed class PulsarSubscription : ISubscription
     private readonly bool _periodic;
     private readonly Task _loop;
     private readonly Task _ackLoop;
+    private readonly ConcurrentDictionary<MessageId, int> _attempts = new();
     private int _disposed;
 
     public PulsarSubscription(string subject, string group, IConsumer<string> consumer,
@@ -47,23 +48,25 @@ internal sealed class PulsarSubscription : ISubscription
             {
                 var message = await _consumer.Receive(ct);
                 var envelope = ToEnvelope(message);
-                var error = await Delivery.TryAsync(() => process(envelope, ct), _o.MaxAttempts,
-                    TimeSpan.FromMilliseconds(_o.RetryDelayMs),
-                    (attempt, ex) => _o.Log?.Invoke($"[{Group}] erro ao processar {envelope.Source} (tentativa {attempt}/{_o.MaxAttempts}): {ex.Message}"),
-                    ct);
-
-                while (error is not null)
+                try
                 {
-                    try
+                    await process(envelope, ct);
+                    _attempts.TryRemove(message.MessageId, out _);
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested)
+                {
+                    // O broker conta as reentregas; a contagem local cobre os casos em que não o faz.
+                    var attempt = Math.Max(_attempts.AddOrUpdate(message.MessageId, 1, (_, n) => n + 1), (int)message.RedeliveryCount + 1);
+                    _o.Log?.Invoke($"[{Group}] erro ao processar {envelope.Source} (tentativa {attempt}/{_o.MaxAttempts}): {error.Message}");
+                    if (attempt < _o.MaxAttempts)
                     {
-                        await _deadLetter(envelope, error, ct);
-                        break;
+                        // Sem confirmar: pede-se ao broker que a entregue outra vez, e entretanto seguem as outras.
+                        _ = RedeliverLaterAsync(message.MessageId, ct);
+                        continue;
                     }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
-                    {
-                        _o.Log?.Invoke($"[{Group}] falhou o envio para a fila de erros: {ex.Message}");
-                        await Task.Delay(2000, ct);
-                    }
+
+                    await _deadLetter(envelope, error, ct); // se falhar, fica por confirmar
+                    _attempts.TryRemove(message.MessageId, out _);
                 }
 
                 if (_periodic) _toAck.Enqueue(message.MessageId);
@@ -78,6 +81,22 @@ internal sealed class PulsarSubscription : ISubscription
                 _o.Log?.Invoke($"[{Group}] erro: {ex.Message}");
                 try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { break; }
             }
+        }
+    }
+
+    private async Task RedeliverLaterAsync(MessageId id, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(_o.RetryDelayMs, ct);
+            await _consumer.RedeliverUnacknowledgedMessages([id], ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _o.Log?.Invoke($"[{Group}] pedido de reentrega falhou: {ex.Message}");
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 

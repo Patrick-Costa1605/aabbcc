@@ -4,29 +4,52 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Laboratório de mensagens</title>
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="app.css?v=3">
 </head>
 <body>
 <header id="top">
   <b id="brand">Laboratório de mensagens</b><span class="mute">dados ilustrativos</span>
   <span class="spacer"></span>
-  <span id="conn" class="mute">A verificar...</span>
   <span class="row" id="envs"></span>
   <a href="/dashboard.html">Dashboard de comparação →</a>
 </header>
 <main>
-  <section class="card">
-    <h1 id="title">O que vamos mostrar</h1>
-    <p>Máquinas e aplicações da fábrica trocam <b>mensagens</b>. Em vez de falarem diretamente umas com as outras,
-      entregam-nas a um intermediário (o <b id="platform">intermediário</b>), que as guarda e distribui.
-      Siga os seis cenários por ordem: em cada um, carregue em <b>Executar</b> e espere pelo resultado.</p>
-    <p class="mute">Cada execução escreve no intermediário (cria topics "lab.*" se faltarem).</p>
-  </section>
-  <div id="scenarios" style="display:grid;gap:16px"></div>
-  <details class="card"><summary>Extra: voltar a ler o histórico e entrega adiada</summary><div id="extras" style="display:grid;gap:16px;margin-top:12px"></div></details>
-  <details class="card"><summary>Registo técnico (o que aconteceu, passo a passo)</summary><pre id="log"></pre></details>
+  <p class="intro">Máquinas e aplicações trocam <b>mensagens</b> através de um intermediário, o <b id="platform">broker</b>.
+    Escolha um cenário. Cada um arranca programas a sério e mostra o que acontece às mensagens.</p>
+  <div class="tiles" id="tiles"></div>
+  <p class="mute">Extra: <span id="extras"></span></p>
 </main>
+
+<dialog id="popup">
+  <div class="pop-head">
+    <div><h2 id="p-title"></h2><p class="question" id="p-question"></p></div>
+    <span class="spacer"></span>
+    <button class="primary" id="p-run">▶ Executar</button>
+    <button id="p-stop" hidden>Parar</button>
+    <button id="p-close">✕ Fechar</button>
+  </div>
+  <p id="p-what"></p>
+  <div class="step" id="p-step" hidden></div>
+  <div class="result" id="p-result" hidden></div>
+  <div class="stage" id="stage">
+    <div class="col"><div class="node source" id="n-src"></div></div>
+    <div class="col">
+      <div class="node broker" id="n-broker"><div id="broker-title"></div><div id="lanes"></div></div>
+      <div class="node dlq" id="n-dlq" hidden></div>
+    </div>
+    <div class="col consumers" id="consumers"></div>
+    <div id="dots"></div>
+  </div>
+  <div class="legend"><i class="send"></i>enviada <i class="deliver"></i>entregue <i class="repeat"></i>repetida <i class="fail"></i>falhou <i class="dlq"></i>fila de erros <i class="reply"></i>resposta</div>
+  <div class="row" id="p-manual"></div>
+  <div class="metrics" id="p-metrics"></div>
+  <p class="mute" id="p-conditions"></p>
+  <div class="bottom">
+    <div><h3>O que aconteceu</h3><pre id="p-story"></pre></div>
+    <div><h3>Porquê?</h3><p id="p-why"></p><p id="p-why2"></p></div>
+  </div>
+</dialog>
 <div class="toast" id="toast"></div>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

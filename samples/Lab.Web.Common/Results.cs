@@ -21,7 +21,7 @@ public static class ResultStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly Lock Gate = new();
 
-    private static string File(string platform) => Path.Combine(Folder, $"resultados-{platform.ToLowerInvariant()}.json");
+    private static string File(string platform) => Path.Combine(Folder, $"resultados2-{platform.ToLowerInvariant()}.json");
 
     public static Dictionary<string, ScenarioResult> Load(string platform)
     {

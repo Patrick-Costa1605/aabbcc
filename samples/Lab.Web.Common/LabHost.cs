@@ -15,10 +15,18 @@ public static class LabHost
     {
         // A raiz é a pasta da aplicação, para o appsettings.json ser encontrado de qualquer sítio.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = AppContext.BaseDirectory });
+
+        // O mesmo executável serve de consumidor à parte (ver Worker).
+        if (builder.Configuration["worker"] == "true")
+        {
+            Worker.RunAsync(builder.Configuration, broker(builder.Configuration)).GetAwaiter().GetResult();
+            return;
+        }
+
         builder.WebHost.UseUrls(url);
         builder.Services.AddSingleton(_ => broker(builder.Configuration));
         builder.Services.AddSingleton(_ => native(builder.Configuration));
-        builder.Services.AddSingleton<LabState>();
+        builder.Services.AddSingleton<Hub>();
         builder.Services.AddSingleton<Scenarios>();
 
         var app = builder.Build();
@@ -40,6 +48,12 @@ public static class LabHost
         });
 
         var files = new ManifestEmbeddedFileProvider(typeof(LabHost).Assembly, "wwwroot");
+        // Sem cache: depois de atualizar o código, o browser não pode misturar ficheiros antigos com novos.
+        app.Use((context, next) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return next();
+        });
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
         app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
 
@@ -64,40 +78,16 @@ public static class LabHost
         }
 
         var api = app.MapGroup("/api");
-        api.MapGet("/state", (LabState s, Scenarios r) =>
-        {
-            var lab = s.Snapshot();
-            return new
-            {
-                lab.Broker, lab.Env, lab.Environments, lab.Connected, lab.Bootstrap,
-                Run = r.State(),
-                Events = lab.Events,
-            };
-        });
+        api.MapGet("/state", (Scenarios r, ILabBroker b) => new { Broker = b.Name, b.Environments, Run = r.State() });
         api.MapGet("/results", () => new { Kafka = ResultStore.Load("Kafka"), Pulsar = ResultStore.Load("Pulsar") });
-        api.MapPost("/env/{env}", (string env, LabState s, Scenarios r) => Do(async () => { await r.CleanAsync(); await s.SetEnvAsync(env); }));
+        api.MapPost("/env/{env}", (string env, Scenarios r) => Do(() => r.SetEnvAsync(env)));
         api.MapPost("/run/{id}", (string id, Scenarios r) => Do(() => r.StartAsync(id)));
         api.MapPost("/stop", (Scenarios r) => Do(r.StopAsync));
         api.MapPost("/clean", (Scenarios r) => Do(r.CleanAsync));
-
-        // Modo manual: mexer no que o cenário deixou ligado ("e se desligares agora?").
-        Task<IResult> Manual(Scenarios r, Func<Task> action) => Do(() => r.Busy
-            ? throw new InvalidOperationException("O cenário ainda está a correr. Espere ou carregue em Parar.")
-            : action());
-        api.MapPost("/manual/publish", (Scenarios r, LabState s, NativeLab n) => Manual(r, async () =>
-        {
-            if (n.Snapshot(s.Env).Running) await n.SendAsync(60);
-            else for (var i = 0; i < 10; i++) await s.PublishOnceAsync();
-        }));
-        api.MapPost("/manual/requests", (Scenarios r, LabState s) => Manual(r, () => s.StartRequests(new RequestBatch(10, 200, 5000, 0))));
-        api.MapPost("/manual/add/{group}", (string group, Scenarios r, LabState s, NativeLab n) => Manual(r, () =>
-            n.Snapshot(s.Env).Running ? n.AddAsync()
-            : group == "receitas" ? s.AddResponderAsync(group) : s.AddSubscriberAsync(group)));
-        api.MapPost("/manual/remove", (Scenarios r, NativeLab n) => Manual(r, n.RemoveAsync));
-        api.MapPost("/manual/crash/{name}", (string name, Scenarios r, LabState s) => Manual(r, () => s.CrashAsync(name)));
-        api.MapPost("/manual/fail/{name}/{on:bool}", (string name, bool on, Scenarios r, LabState s) => Manual(r, () => s.SetFailing(name, on)));
+        api.MapPost("/manual/{action}", (string action, string? name, Scenarios r) => Do(() => r.ManualAsync(action, name)));
 
         Console.WriteLine($"Laboratório {app.Services.GetRequiredService<ILabBroker>().Name}: {url}  (Ctrl+C para sair)");
+        app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<Hub>().DisposeAsync().AsTask().Wait());
         app.Run();
     }
 }

@@ -15,11 +15,12 @@ dotnet run --project samples/Lab.Kafka.Web    # http://localhost:5090
 dotnet run --project samples/Lab.Pulsar.Web   # http://localhost:5091
 ```
 
-Cada uma tem uma página com seis cenários (mais dois extra): carregar em **Executar** e esperar pelo resultado.
-Os topics são criados automaticamente. `/dashboard.html`, em qualquer das duas, compara os últimos resultados
-(guardados em `%LOCALAPPDATA%\LabMensagens`). `samples/Lab.Web.Common` tem o código e as páginas comuns.
+Cada uma tem uma página com seis blocos (mais extras). Cada bloco abre uma janela: carregar em **Executar**
+e ver as mensagens a circular. `/dashboard.html`, em qualquer das duas, compara os últimos resultados
+(guardados em `%LOCALAPPDATA%\LabMensagens`). Os topics são criados automaticamente.
 
-No cenário 5 as máquinas foram escolhidas para ficarem equilibradas nas 3 partições do Kafka.
+Nos cenários 1 a 4 cada consumidor é um processo à parte, que é mesmo morto ou congelado.
+Os cenários 5 e extra correm dentro da própria aplicação.
 
 Teste de carga na consola:
 
@@ -29,8 +30,10 @@ dotnet run --project samples/Lab.Messaging.Cli -- bench --broker Kafka --count 1
 
 ## Comportamento
 
-- Processamento com erro: 3 tentativas, depois a mensagem vai para o topic `<assunto>.dlq`. Só então é confirmada.
+- Erro a processar: 3 tentativas, depois a mensagem vai para o topic `<assunto>.dlq`. O Kafka repete no próprio
+  consumidor (as seguintes da partição esperam); o Pulsar pede a reentrega ao broker (as seguintes avançam).
 - Grupo de subscritores novo: só recebe o que for publicado depois de estar ligado.
+- Cada cenário usa um grupo sem nada por ler (Kafka: nome novo; Pulsar: apaga a subscrição).
 - Serviço de pedidos novo: lê os pedidos anteriores ainda dentro do prazo (no Pulsar, há retenção de 60 min / 100 MB).
 
 ## Ler a comparação com cuidado
@@ -38,11 +41,12 @@ dotnet run --project samples/Lab.Messaging.Cli -- bench --broker Kafka --count 1
 | Tema | Kafka | Pulsar |
 |---|---|---|
 | Repartição no grupo | 3 partições; instâncias a mais ficam paradas | `Key_Shared`: reparte por chave, sem partições |
-| Falha de um processo | Detetada ao fim do `session.timeout.ms` (10 s) | Detetada quando a ligação cai. Uma máquina desligada da corrente demora mais (não testado) |
-| Confirmação a cada 5 s | Funcionalidade do Kafka | Emulada por este código |
+| Processo morto | Detetado ao fim do `session.timeout.ms` (10 s aqui; 45 s por omissão) | A ligação fecha e o broker sabe logo |
+| Processo bloqueado | Igual ao anterior (se o processo parar por inteiro) | Só pelo keep-alive do broker: muito mais lento |
+| Confirmação (cenários 3 e 6) | Em lote a cada 5 s | Mensagem a mensagem, sem esperar |
 | Respostas | Um topic comum, lido por todas as instâncias | Um topic não persistente por instância |
 
+- Não se testa: falha do broker, replicação, corte de rede, máquina desligada da corrente.
 - "Produção" não é um ambiente real: um broker sem replicação; no Pulsar, é outro namespace do mesmo broker.
 - Sem TLS nem autenticação.
-- A deteção de repetidas da interface usa memória partilhada entre instâncias; aplicações reais precisam de guardar os identificadores.
-- Para comparar débito e latência, usar a mesma máquina, os mesmos limites de memória e o mesmo modo de confirmação.
+- Os parâmetros por omissão podem ser afinados nos dois lados; os tempos medidos refletem os desta demo.

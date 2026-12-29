@@ -33,7 +33,7 @@ public sealed class KafkaMessageBus : ILabBus
             Acks = Acks.All,              // só confirma depois de escrito em todas as réplicas em dia
             EnableIdempotence = true,     // evita duplicados se o envio for repetido por falha de rede
             MessageTimeoutMs = _o.MessageTimeoutMs,
-            LingerMs = 5,
+            LingerMs = 0,                 // sem espera, como o cliente Pulsar: atrasos comparáveis
         })
         .SetErrorHandler((_, e) => Log($"erro do producer: {e.Reason}"))
         .Build();

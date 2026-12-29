@@ -52,6 +52,17 @@ public static class PulsarAdmin
         return created;
     }
 
+    /// <summary>Apaga uma subscrição e o que ela ainda tinha por ler. Não existir não é erro.</summary>
+    public static async Task DeleteSubscriptionAsync(string adminUrl, string ns, string topic, string subscription)
+    {
+        using var response = await Http.DeleteAsync(
+            $"{adminUrl.TrimEnd('/')}/admin/v2/persistent/{ns}/{topic}/subscription/{subscription}?force=true");
+        if (response.StatusCode != HttpStatusCode.NotFound)
+        {
+            response.EnsureSuccessStatusCode();
+        }
+    }
+
     /// <summary>Nomes dos topics persistentes do namespace (vazio se o namespace não existir).</summary>
     public static async Task<IReadOnlySet<string>> ListAsync(string adminUrl, string ns)
     {

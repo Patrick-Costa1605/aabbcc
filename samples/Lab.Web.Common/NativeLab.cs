@@ -11,14 +11,23 @@ public abstract class NativeLab : IAsyncDisposable
 {
     protected const string Topic = "lab.nativo";
     protected const int MaxConsumers = 6;
-    // Escolhidas para calharem 8 em cada uma das 3 partições do Kafka: assim mede-se a plataforma e não
-    // o acaso da distribuição. Com nomes reais, uma partição pode ficar muito mais carregada que as outras.
-    private static readonly string[] Keys =
-    [
-        "M-01", "M-02", "M-03", "M-04", "M-05", "M-06", "M-07", "M-08",
-        "M-09", "M-10", "M-11", "M-12", "M-13", "M-15", "M-16", "M-17",
-        "M-21", "M-23", "M-24", "M-25", "M-26", "M-27", "M-28", "M-30"
-    ];
+    private static readonly string[] Keys = Enumerable.Range(1, 24).Select(i => $"M-{i:00}").ToArray();
+
+    /// <summary>Para o ecrã animar: ("send"|"deliver"|"repeat"|"fail", consumidor, chave).</summary>
+    public Action<string, string, string>? Observer { get; set; }
+
+    private readonly long[] _lanes = new long[3];
+
+    /// <summary>Mensagens enviadas para cada partição (só Kafka).</summary>
+    public long[] LaneCounts
+    {
+        get { lock (_gate) return [.. _lanes]; }
+    }
+
+    protected void CountLane(int lane)
+    {
+        lock (_gate) _lanes[lane]++;
+    }
 
     private readonly object _gate = new();
     private readonly Dictionary<string, int> _sentSeq = new();
@@ -56,6 +65,7 @@ public abstract class NativeLab : IAsyncDisposable
             _next = _sent = _received = _repeated = _outOfOrder = _rejected = _delayed = 0;
             _rejectPending = 0;
             _consumerCounter = 0;
+            Array.Clear(_lanes);
         }
 
         await OpenAsync();
@@ -130,6 +140,7 @@ public abstract class NativeLab : IAsyncDisposable
         var id = Guid.NewGuid().ToString("N")[..8];
         await PublishAsync($"{Run}|{key}|{seq}|{id}|{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", key, delaySeconds);
         Interlocked.Increment(ref _sent);
+        Observer?.Invoke("send", "", key);
     }
 
     public Task RejectNext()
@@ -152,6 +163,7 @@ public abstract class NativeLab : IAsyncDisposable
         {
             Interlocked.Increment(ref _rejected);
             Log($"{consumer.Name} rejeitou {key} #{seq}");
+            Observer?.Invoke("fail", consumer.Name, key);
             return false;
         }
 
@@ -184,6 +196,7 @@ public abstract class NativeLab : IAsyncDisposable
                 Log($"{consumer.Name} recebeu a mensagem adiada ao fim de {waited:0.0} s");
             }
 
+            Observer?.Invoke(note.Contains("repetida") ? "repeat" : "deliver", consumer.Name, key);
             consumer.Last.Enqueue($"{key} #{seq}{note}");
             while (consumer.Last.Count > 6) consumer.Last.TryDequeue(out _);
         }
