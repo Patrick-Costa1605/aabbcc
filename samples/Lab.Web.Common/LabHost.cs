@@ -100,6 +100,12 @@ public static class LabHost
         var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
         api.MapGet("/measure", (Measurements m) => m.Status);
         api.MapPost("/measure", (Measurements m) => Do(() => { m.Start(); return Task.CompletedTask; }));
+        // O menu leva de uma aplicação à outra: diz onde está e se está aberta.
+        api.MapGet("/other", async () =>
+        {
+            try { return new { Url = other, Open = (await http.GetAsync($"{other}/api/measure")).IsSuccessStatusCode }; }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException) { return new { Url = other, Open = false }; }
+        });
         api.MapGet("/compare", async (Measurements m, ILabBroker b) =>
         {
             MeasureStatus? theirs;
@@ -108,6 +114,7 @@ public static class LabHost
             var kafka = b.Name == "Kafka";
             return new
             {
+                Here = b.Name,
                 Kafka = new { Results = ResultStore.Load("Kafka"), Status = kafka ? m.Status : theirs },
                 Pulsar = new { Results = ResultStore.Load("Pulsar"), Status = kafka ? theirs : m.Status },
             };

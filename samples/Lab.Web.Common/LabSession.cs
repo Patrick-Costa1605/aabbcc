@@ -8,7 +8,9 @@ public sealed record Legend(string Text, string Tone = "");
 public sealed record LineView(string Text, bool Repeated);
 public sealed record InstanceView(string Name, string Group, string Status, string? Partitions, long Count, long Repeated,
     long Errors, int DelayMs, bool Failing, LineView[] Last);
-public sealed record GroupView(string Name, long Received, long Pending, long Repeated, long OutOfOrder);
+public sealed record GroupView(string Name, long Received, long Pending, long Repeated, long OutOfOrder, FailureView? Failure);
+/// <summary>Uma falha por resolver: há quantos segundos o trabalho dessa instância espera por outra.</summary>
+public sealed record FailureView(string Who, double Seconds);
 public sealed record PublishView(bool Running, int IntervalMs, long Sent, long[] Lanes, long DeadLetters, double? Delay, GroupView[] Groups, Legend Legend);
 public sealed record RequestView(string Time, string Body, string Status, long Ms, string Detail);
 public sealed record RequestsView(bool Running, long Ok, long Errors, long Timeouts, long? P50, long? P95, RequestView[] Last, Legend Legend);
@@ -130,7 +132,8 @@ public sealed class LabSession : IDisposable
             var now = Stopwatch.GetTimestamp();
             var groups = _groups.Where(g => g.Key != Receitas).Select(g => new GroupView(g.Key, g.Value.Done.Count,
                 _sent.LongCount(m => m.Value >= g.Value.Since && m.Value <= now && !g.Value.Done.Contains(m.Key)),
-                g.Value.Repeated, g.Value.OutOfOrder)).ToArray();
+                g.Value.Repeated, g.Value.OutOfOrder,
+                g.Value.Failure is { } f ? new(f.Who.Name, Math.Round(Stopwatch.GetElapsedTime(f.Since).TotalSeconds)) : null)).ToArray();
             double? delay = _delays.Count == 0 ? null : Math.Round(_delays.TakeLast(200).Order().ElementAt(Math.Min(_delays.Count, 200) / 2));
             var times = _times.Order().ToArray();
             return new(_broker.Name, Env, _broker.Environments, _connected, _broker.Address(Env), _platform.Modes, _mode, _commit,
@@ -156,15 +159,14 @@ public sealed class LabSession : IDisposable
         if (_pubNotice is { Current: true } notice) return new(notice.Text, notice.Tone);
 
         var subs = _instances.Where(i => i.App != Receitas && i.Alive).ToArray();
-        var mode = _platform.Modes.First(m => m.Id == _mode);
         if (subs.Length == 0)
         {
             return groups.Any(g => g.Pending > 0)
                 ? new($"Ninguém está a ler. As mensagens não se perdem: ficam no {_broker.Name} à espera de uma instância.", "warn")
-                : new($"As máquinas publicam o seu estado. Instâncias da mesma aplicação repartem as mensagens; aplicações diferentes recebem cada uma a sua cópia. Modo {mode.Name}: {mode.Summary}");
+                : new("Ainda ninguém está a ler. Monte o exemplo ou junte uma instância a uma das aplicações.");
         }
 
-        var late = groups.Where(g => g.Pending > 12 && subs.Any(i => i.App == g.Name)).ToArray();
+        var late = groups.Where(g => g.Pending > 12 && subs.Any(i => i.App == g.Name) && !subs.Any(i => i.App == g.Name && i.Status == "a ligar")).ToArray();
         if (late.Length > 0)
         {
             var advice = Kafka ? "junte outra (até 3, uma por partição)"
@@ -173,6 +175,8 @@ public sealed class LabSession : IDisposable
         }
 
         var parts = new List<string>();
+        var joining = subs.Where(i => i.Status == "a ligar").Select(i => i.Name).ToArray();
+        if (joining.Length > 0) parts.Add($"{Join(joining)} a entrar{(Kafka ? ": o Kafka demora alguns segundos a repartir as partições" : "")}.");
         foreach (var app in subs.GroupBy(i => i.App))
         {
             var working = app.Where(i => i.Status == "ativo" && (!Kafka || i.Partitions.Count > 0)).Select(i => i.Name).ToArray();
@@ -180,8 +184,8 @@ public sealed class LabSession : IDisposable
             var waiting = app.Where(i => i.Status == "em espera").Select(i => i.Name).ToArray();
             var refused = app.Where(i => i.Status == "recusada").Select(i => i.Name).ToArray();
             var label = Apps[app.Key].Label;
-            if (working.Length == 1) parts.Add($"{working[0]} recebe todas as mensagens da aplicação {label}.");
-            if (working.Length > 1) parts.Add($"{Join(working)} repartem as mensagens da aplicação {label}{(_mode is "keyshared" || Kafka ? ", cada máquina sempre na mesma instância" : "")}.");
+            if (working.Length == 1) parts.Add($"{working[0]} recebe tudo o que vai para {label}.");
+            if (working.Length > 1) parts.Add($"{Join(working)} repartem {label}{(_mode is "keyshared" || Kafka ? ", cada máquina sempre na mesma instância" : "")}.");
             if (idle.Length > 0 && working.Length >= 3) parts.Add($"{Join(idle)} sem partições: há 3 e cada uma só pode ter um dono.");
             if (waiting.Length > 0) parts.Add($"{Join(waiting)} à espera, para assumir se a ativa falhar.");
             if (refused.Length > 0) parts.Add($"{Join(refused)} recusada pelo broker: em Exclusive só entra uma.");
@@ -209,7 +213,7 @@ public sealed class LabSession : IDisposable
         if (_reqNotice is { Current: true } notice) return new(notice.Text, notice.Tone);
         var services = _instances.Where(i => i.App == Receitas && i.Alive).ToArray();
         if (services.Length == 0)
-            return new("Ninguém a responder: quem pede recebe \"sem resposta\" ao fim do tempo limite.", "warn");
+            return new("Ninguém a responder: quem pede recebe \"sem resposta\" ao fim do tempo limite.", _timeouts > 0 ? "warn" : "");
 
         var failing = services.Where(i => i.Failing).Select(i => i.Name).ToArray();
         var slow = services.Where(i => i.DelayMs > 0).ToArray();
@@ -218,7 +222,7 @@ public sealed class LabSession : IDisposable
         if (slow.Length > 0)
             parts.Add($"{Join(slow.Select(i => $"{i.Name} demora {i.DelayMs / 1000} s por pedido"))}: os pedidos que lhe calham fazem fila e podem passar o tempo limite, mesmo com outra instância livre.");
         if (parts.Count > 0) return new(string.Join(" ", parts), "warn");
-        return new($"Cada pedido leva um número e o endereço de resposta. {Join(services.Select(i => i.Name))} {(services.Length > 1 ? "repartem os pedidos" : "trata todos os pedidos")} e a resposta volta a quem pediu com o mesmo número. Isto é feito pela aplicação: o {_broker.Name} só transporta as mensagens.");
+        return new($"{Join(services.Select(i => i.Name))} {(services.Length > 1 ? "repartem os pedidos" : "trata todos os pedidos")}. Cada resposta volta a quem pediu, com o número do pedido.");
     }
 
     private void Log(string who, string text, string tone = "")
@@ -474,12 +478,15 @@ public sealed class LabSession : IDisposable
         Instance target;
         lock (_gate)
         {
-            target = _instances.Find(i => i.Name == name && (i.Alive || i.Status == "bloqueada"))
+            target = _instances.Find(i => i.Name == name && (i.Alive || action == "retirar"))
                 ?? throw new InvalidOperationException("Essa instância já não está ligada.");
         }
 
         switch (action)
         {
+            case "retirar" when !target.Alive:
+                lock (_gate) { Kill(target); _instances.Remove(target); }
+                break;
             case "sair":
                 await LeaveAsync(target);
                 break;
@@ -524,7 +531,6 @@ public sealed class LabSession : IDisposable
     {
         lock (_gate)
         {
-            if (target.Status == "bloqueada") { Kill(target); target.Status = "desligada"; _instances.Remove(target); return; }
             _instances.Remove(target);
             Log(target.Name, "saiu e avisou");
             Tell(target.App, $"{target.Name} saiu de forma ordenada: confirmou o que já tinha tratado e as outras ficaram logo com o trabalho.", "ok", 8);

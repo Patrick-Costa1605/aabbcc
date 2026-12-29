@@ -7,65 +7,59 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body class="lab">
-<header class="top" id="top">
-  <div class="brand"><b>Laboratório de mensagens</b><span class="platform" id="platform"></span></div>
-  <nav class="menu"><a href="/" class="on">Laboratório</a><a href="/comparacao.html">Comparação</a></nav>
-  <div class="seg" id="envs"></div>
+<header class="top">
+  <b class="brand">Laboratório de mensagens</b>
+  <nav class="menu"><a href="#" data-app="Kafka">Kafka</a><a href="#" data-app="Pulsar">Pulsar</a><a href="/comparacao.html">Comparação</a></nav>
   <div class="top-right">
     <span class="conn" id="conn"><i></i><span>A verificar...</span></span>
-    <button class="btn" id="reset">Repor</button>
+    <span class="opt">Ambiente <span class="seg" id="envs"></span></span>
+    <button class="btn" id="reset" title="Pára tudo, retira as instâncias e põe os números a zero">Recomeçar</button>
   </div>
 </header>
 
 <main class="grid">
   <section class="panel">
-    <div class="panel-h">
-      <div><h2>Publicação</h2>
-        <p class="hint">Instâncias da mesma aplicação repartem as mensagens. Aplicações diferentes recebem cada uma a sua cópia.</p></div>
+    <h2>Publicação <small>As máquinas publicam o seu estado. Cada aplicação recebe uma cópia de tudo.</small></h2>
+    <div class="settings">
+      <div class="opt"><span id="mode-label"></span><span class="seg" id="modes"></span>
+        <span class="opt" id="commit-box">Confirmar leitura <span class="seg" id="commit">
+          <button data-commit="auto" title="O habitual no Kafka: grava até onde leu de 5 em 5 segundos">a cada 5 s</button><button data-commit="mensagem" title="Grava depois de cada mensagem: menos repetidas, mais lento">a cada mensagem</button></span></span></div>
+      <p id="mode-text"></p>
     </div>
-    <div class="options">
-      <span class="opt"><label id="mode-label"></label><span class="seg small" id="modes"></span></span>
-      <span class="opt" id="commit-box"><label>Confirmação</label><span class="seg small" id="commit">
-        <button data-commit="auto" title="Padrão do Kafka: as marcas de leitura são gravadas de 5 em 5 segundos">A cada 5 s</button><button data-commit="mensagem" title="Grava a marca depois de cada mensagem: menos repetidas, mais lento">Cada mensagem</button></span></span>
+    <div class="bar-actions">
+      <button class="btn" id="publish">Publicar</button>
+      <span class="seg" id="rate"><button data-ms="1000">Lento</button><button data-ms="500">Normal</button><button data-ms="150">Rápido</button></span>
+      <span class="sep"></span>
+      <button class="btn" data-send="normal">Enviar uma</button>
+      <button class="btn" data-send="erro" title="Envia uma mensagem que falha sempre ao ser tratada">Enviar com erro</button>
+      <button class="btn" data-send="adiada" id="delayed" title="O Pulsar guarda-a e só a entrega daqui a 10 segundos">Entregar em 10 s</button>
+      <button class="btn" id="rewind" title="Volta a ler as mensagens dos últimos 30 segundos">Reler 30 s</button>
     </div>
-    <div class="controls">
-      <button class="btn primary" id="publish">Publicar</button>
-      <span class="seg small" id="rate"><button data-ms="1000">Lento</button><button data-ms="500">Normal</button><button data-ms="150">Rápido</button></span>
-      <button class="btn" data-send="normal">Enviar 1</button>
-      <button class="btn" data-send="erro" title="Uma mensagem que falha sempre ao ser processada">Enviar com erro</button>
-      <button class="btn" data-send="adiada" id="delayed" title="O broker guarda-a e só a entrega daqui a 10 segundos">Entregar daqui a 10 s</button>
-      <button class="btn" id="rewind" title="Volta a ler os últimos 30 segundos">Reler 30 s</button>
-      <span class="spacer"></span>
-      <button class="btn add" data-add="painel">+ Painel de estado</button>
-      <button class="btn add" data-add="qualidade">+ Qualidade</button>
-    </div>
-    <div class="legend" id="pub-legend"></div>
-    <div class="stats" id="pub-stats"></div>
-    <div class="cards" id="subs"></div>
+    <p class="now" id="pub-legend" role="status"></p>
+    <div class="figures" id="pub-stats"></div>
+    <div class="start" id="pub-start" hidden><button class="btn primary" id="example">Montar exemplo</button> Junta 2 instâncias do Painel de estado, 1 da Qualidade e 2 do Serviço de receitas, e começa a publicar.</div>
+    <div class="app" data-group="painel"></div>
+    <div class="app" data-group="qualidade"></div>
   </section>
 
   <section class="panel">
-    <div class="panel-h">
-      <div><h2>Pedido-resposta</h2>
-        <p class="hint">Uma aplicação pergunta e espera. As instâncias do serviço repartem os pedidos. Se falhar, a resposta é um erro.</p></div>
+    <h2>Pedido-resposta <small>Um equipamento pede a receita de um lote e espera pela resposta.</small></h2>
+    <div class="bar-actions">
+      <button class="btn" id="request">Enviar pedidos</button>
+      <label class="opt">Quantos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
+      <span class="opt">Esperar até <span class="seg" id="req-timeout"><button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button></span></span>
+      <label class="opt" title="Um em cada quatro pedidos leva um lote inválido: o serviço responde com erro"><input type="checkbox" id="req-invalid"> incluir inválidos</label>
     </div>
-    <div class="controls">
-      <label class="field">Pedidos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
-      <span class="opt"><label>Espera</label><span class="seg small" id="req-timeout"><button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button></span></span>
-      <label class="field"><input type="checkbox" id="req-invalid"> cada 4.º inválido</label>
-      <button class="btn primary" id="request">Enviar pedidos</button>
-      <span class="spacer"></span>
-      <button class="btn add" data-add="receitas">+ Serviço de receitas</button>
-    </div>
-    <div class="legend" id="req-legend"></div>
-    <div class="stats" id="req-stats"></div>
-    <div class="cards" id="resps"></div>
+    <p class="now" id="req-legend" role="status"></p>
+    <div class="figures" id="req-stats"></div>
+    <div class="app" data-group="receitas"></div>
     <div class="results" id="req-results"></div>
   </section>
 </main>
 
-<details class="log" id="log"><summary>Atividade <span id="log-last"></span></summary><div id="log-body"></div></details>
-<div class="toast" id="toast"></div>
+<details class="log"><summary>Atividade <span id="log-last"></span></summary><div id="log-body"></div></details>
+<div class="toast" id="toast" role="alert"></div>
+<script src="comum.js"></script>
 <script src="lab.js"></script>
 </body>
 </html>

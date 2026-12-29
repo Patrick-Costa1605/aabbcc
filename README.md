@@ -38,7 +38,7 @@ dotnet run --project samples/Lab.Messaging.Cli -- bench --broker Kafka --count 1
 - Erro a processar: 3 tentativas, depois a mensagem vai para o topic `<assunto>.dlq`. O Kafka repete no próprio
   consumidor (as seguintes da partição esperam); o Pulsar pede a reentrega ao broker (as seguintes avançam).
 - Aplicação nova: só recebe o que for publicado a partir do momento em que se junta a primeira instância.
-- Depois de Repor ou de mudar de modo, os grupos começam sem nada por ler (Kafka: nome novo; Pulsar: apaga a subscrição).
+- Depois de Recomeçar ou de mudar de modo, os grupos começam sem nada por ler (Kafka: nome novo; Pulsar: apaga a subscrição).
 - Serviço de pedidos novo: lê os pedidos anteriores ainda dentro do prazo (no Pulsar, há retenção de 60 min / 100 MB).
 
 ## Ler a comparação com cuidado

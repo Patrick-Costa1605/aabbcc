@@ -8,14 +8,17 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><b>Laboratório de mensagens</b></div>
-  <nav class="menu"><a href="/">Laboratório</a><a href="/comparacao.html" class="on">Comparação</a></nav>
-  <div class="top-right"><button class="btn primary" id="both">Medir os dois</button><button class="btn" data-measure="Kafka">Só Kafka</button><button class="btn" data-measure="Pulsar">Só Pulsar</button></div>
+  <b class="brand">Laboratório de mensagens</b>
+  <nav class="menu"><a href="#" data-app="Kafka">Kafka</a><a href="#" data-app="Pulsar">Pulsar</a><a href="/comparacao.html" class="on">Comparação</a></nav>
 </header>
 <main class="page">
-  <div class="legend" id="status"></div>
-  <div class="charts" id="charts"></div>
-  <section class="panel"><h2>Diferenças no funcionamento</h2><div class="scroll"><table>
+  <section class="panel">
+    <h2>Desempenho <small>O mesmo teste nos dois, um de cada vez.</small></h2>
+    <div class="run"><button class="btn primary" id="both">Medir os dois</button><button class="btn" data-measure="Kafka">Só Kafka</button><button class="btn" data-measure="Pulsar">Só Pulsar</button></div>
+    <p class="now" id="status" role="status"></p>
+    <div class="metrics" id="charts"></div>
+  </section>
+  <section class="panel"><h2>Diferenças no funcionamento</h2><div class="scroll"><table class="diff">
     <tr><th></th><th>Kafka</th><th>Pulsar</th></tr>
     <tr><td>Repartir trabalho</td><td>Por partições: cada uma tem um só dono. Com 3 partições, a 4.ª instância fica parada.</td><td>Pelo modo da subscrição: Exclusive, Failover, Shared ou Key_Shared.</td></tr>
     <tr><td>Ordem</td><td>Garantida dentro de cada partição.</td><td>Garantida em Exclusive e Failover; por máquina em Key_Shared; não em Shared.</td></tr>
@@ -25,11 +28,12 @@
     <tr><td>Pedido-resposta</td><td>Feito pela aplicação.</td><td>Feito pela aplicação.</td></tr>
     <tr><td>Entrega adiada</td><td>Não tem.</td><td>Tem, em Shared.</td></tr>
   </table></div></section>
-  <section class="panel"><h2>O que estes números não dizem</h2>
-    <p class="hint">Vêm de uma máquina, com um só servidor de cada lado e sem replicação, e mudam de execução para execução. Servem para ver ordens de grandeza, não para escolher. Cada plataforma confirma como é habitual nela: Kafka em lote a cada 5 s, Pulsar mensagem a mensagem. Não foi testada a falha de um servidor, nem o custo de operar cada um.</p>
-    <p class="hint"><b>Parte do atraso do Pulsar vem da biblioteca C#, não do servidor.</b> A DotPulsar 6.0.1 não liga a opção de rede TCP_NODELAY, e mensagens pequenas podem esperar cerca de 40 ms antes de sair. Num teste em Linux com essa opção forçada, 99% das mensagens em carga máxima passaram de menos de 49 ms para menos de 15 ms, e os pedidos feitos uns a seguir aos outros de 44 ms para 10 ms.</p></section>
+  <section class="panel notes"><h2>O que estes números não dizem</h2>
+    <p>Vêm de uma máquina, com um só servidor de cada lado e sem replicação, e mudam de execução para execução. Servem para ver ordens de grandeza, não para escolher. Cada plataforma confirma como é habitual nela: Kafka em lote a cada 5 s, Pulsar mensagem a mensagem. Não foi testada a falha de um servidor, nem o custo de operar cada um.</p>
+    <p><b>Parte do atraso do Pulsar vem da biblioteca C#, não do servidor.</b> A DotPulsar 6.0.1 não liga a opção de rede TCP_NODELAY, e mensagens pequenas podem esperar cerca de 40 ms antes de sair. Num teste em Linux com essa opção forçada, 99% das mensagens em carga máxima passaram de menos de 49 ms para menos de 15 ms, e os pedidos feitos uns a seguir aos outros de 44 ms para 10 ms.</p></section>
 </main>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="alert"></div>
+<script src="comum.js"></script>
 <script src="comparacao.js"></script>
 </body>
 </html>

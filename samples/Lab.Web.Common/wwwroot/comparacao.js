@@ -1,46 +1,40 @@
 "use strict";
 
-const $ = (s) => document.querySelector(s);
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const n = (v) => Number(v).toLocaleString("pt-PT", { maximumFractionDigits: v >= 100 ? 0 : 1 });
-const CHARTS = [
-  ["debito", "Mensagens por segundo", "msg/s", "Mais é melhor. O mais depressa possível."],
-  ["atraso_p50", "Atraso típico, pouca carga", "ms", "Menos é melhor. Metade chegou em menos do que isto."],
-  ["atraso_p99", "Piores atrasos, pouca carga", "ms", "Menos é melhor. 99 em cada 100 chegaram em menos do que isto."],
-  ["carga_p50", "Atraso típico, carga máxima", "ms", "Menos é melhor. Metade chegou em menos do que isto."],
-  ["carga_p99", "Piores atrasos, carga máxima", "ms", "Menos é melhor. 99 em cada 100 chegaram em menos do que isto."],
-  ["pedido_p50", "Pedido-resposta, tempo típico", "ms", "Menos é melhor. Do pedido até à resposta."],
-  ["recuperacao_desligada", "Recuperar de instância desligada", "s", "Menos é melhor. Medido no Laboratório, em «Desligar de repente»."],
-  ["recuperacao_bloqueada", "Recuperar de instância bloqueada", "s", "Menos é melhor. Medido no Laboratório, em «Bloquear»."],
+const METRICS = [
+  ["Velocidade", "mais é melhor", [
+    ["debito", "Mensagens por segundo", "msg/s", "A enviar o mais depressa possível"]]],
+  ["Atraso", "menos é melhor", [
+    ["atraso_p50", "Com pouca carga, típico", "ms", "Metade das mensagens chegou em menos do que isto"],
+    ["atraso_p99", "Com pouca carga, os piores", "ms", "99 em cada 100 chegaram em menos do que isto"],
+    ["carga_p50", "Na carga máxima, típico", "ms", "Metade das mensagens chegou em menos do que isto"],
+    ["carga_p99", "Na carga máxima, os piores", "ms", "99 em cada 100 chegaram em menos do que isto"],
+    ["pedido_p50", "Pedido-resposta, típico", "ms", "Do pedido até à resposta"]]],
+  ["Recuperar de uma falha", "menos é melhor", [
+    ["recuperacao_desligada", "Instância desligada de repente", "s", "Medido quando carrega em «Desligar de repente»"],
+    ["recuperacao_bloqueada", "Instância bloqueada", "s", "Medido quando carrega em «Bloquear»"]]],
 ];
 let data = null;
 let queue = [];
 let starting = false;
 
-function toast(text) {
-  $("#toast").textContent = text;
-  $("#toast").classList.add("show");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => $("#toast").classList.remove("show"), 5000);
-}
-
 function bar(name, r, max, unit) {
   const cls = name.toLowerCase();
   if (!r) return `<div class="bar ${cls}"><span>${name}</span><div class="track"><small>por medir</small></div></div>`;
   const tip = `${name}: ${n(r.value)} ${unit}\n${r.conditions}\nambiente ${r.env}, ${new Date(r.when).toLocaleString("pt-PT")}`;
-  // A barra ocupa no máximo 50% para o valor caber sempre ao lado.
-  return `<div class="bar ${cls}" title="${esc(tip)}"><span>${name}</span><div class="track"><i style="width:${(r.value / max) * 50}%"></i><span><b>${n(r.value)} ${unit}</b>${r.min === null ? "" : `<small>${n(r.min)} a ${n(r.max)}</small>`}</span></div></div>`;
+  // A barra ocupa no máximo 65% para o valor caber sempre ao lado.
+  return `<div class="bar ${cls}" title="${esc(tip)}"><span>${name}</span><div class="track"><i style="width:${(r.value / max) * 65}%"></i><span><b>${n(r.value)} ${unit}</b>${r.min === null ? "" : `<small>${n(r.min)} a ${n(r.max)}</small>`}</span></div></div>`;
 }
 
 function render(d) {
   data = d;
+  document.body.dataset.platform = d.here;
   const k = d.kafka, p = d.pulsar;
-  const html = CHARTS.map(([key, title, unit, note]) => {
+  set($("#charts"), METRICS.map(([title, better, rows]) => `<h3>${title} <span class="soft" style="font-weight:400">${better}</span></h3>` + rows.map(([key, name, unit, note]) => {
     const a = k.results[key], b = p.results[key];
     const max = Math.max(a?.value ?? 0, b?.value ?? 0) || 1;
-    return `<section class="panel chart"><div><h3>${title}</h3><p>${note}</p></div><div>${bar("Kafka", a, max, unit)}${bar("Pulsar", b, max, unit)}</div></section>`;
-  }).join("");
-  if ($("#charts").dataset.html !== html) { $("#charts").dataset.html = html; $("#charts").innerHTML = html; }
+    return `<div class="metric"><div><b>${name}</b><p>${note}</p></div><div>${bar("Kafka", a, max, unit)}${bar("Pulsar", b, max, unit)}</div></div>`;
+  }).join("")).join(""));
 
   const running = k.status?.running ? ["Kafka", k.status] : p.status?.running ? ["Pulsar", p.status] : null;
   const failed = [["Kafka", k.status], ["Pulsar", p.status]].filter(([, s]) => s?.error).map(([name, s]) => `${name}: ${s.error}`);
@@ -51,8 +45,8 @@ function render(d) {
     : failed.length ? [`Não correu até ao fim. ${failed.join(" ")}`, "bad"]
     : closed.length ? [`A aplicação ${closed.join(" e ")} não está aberta: só dá para medir a outra.`, "warn"]
     : envs.size > 1 ? ["Atenção: há resultados de ambientes diferentes. Volte a medir os dois no mesmo ambiente antes de comparar.", "warn"]
-    : ["O mesmo teste nas duas plataformas, uma de cada vez. Medir repõe o Laboratório e usa o ambiente que lá estiver escolhido.", ""];
-  $("#status").className = `legend ${tone}`;
+    : ["Medir demora cerca de 40 segundos por plataforma, pára o que estiver a correr nos laboratórios e usa o ambiente que lá estiver escolhido.", ""];
+  $("#status").className = `now ${tone}`;
   $("#status").textContent = text;
   document.querySelectorAll("button").forEach((b) => { b.disabled = !!running; });
 }
@@ -66,7 +60,7 @@ async function start(platform) {
 
 document.addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
-  if (!b) return;
+  if (!b || !data) return;
   queue = b.id === "both" ? ["Kafka", "Pulsar"] : [b.dataset.measure];
   render(data);
 });
@@ -74,7 +68,7 @@ document.addEventListener("click", (ev) => {
 (async function loop() {
   if (!starting) {
     try { render(await (await fetch("/api/compare")).json()); }
-    catch { $("#status").className = "legend bad"; $("#status").textContent = "A aplicação não está a responder."; }
+    catch { $("#status").className = "now bad"; $("#status").textContent = "A aplicação não está a responder."; }
   }
   setTimeout(loop, 1000);
 })();

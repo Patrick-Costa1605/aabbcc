@@ -1,160 +1,224 @@
 "use strict";
 
-const $ = (s) => document.querySelector(s);
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ENV = { Teste: "Teste", Producao: "Produção" };
-const APP = { painel: "Painel de estado", qualidade: "Qualidade", receitas: "Serviço de receitas" };
+const APP = {
+  painel: ["Painel de estado", "recebida", "recebidas"],
+  qualidade: ["Qualidade", "recebida", "recebidas"],
+  receitas: ["Serviço de receitas", "tratado", "tratados"],
+};
 const KEY_COLOR = { "WB-07": "#C8553D", "DA-01": "#2A7F8E", "TST-02": "#6B5CA5", "WB-08": "#C08A1E", "WB-09": "#3F7D3A", "DA-03": "#B0487F" };
-const STATE = { "a ligar": "a ligar...", ativo: "ativa", "em espera": "em espera", recusada: "recusada", desligada: "desligada", bloqueada: "bloqueada" };
+const STATE = { "a ligar": "a ligar", ativo: "ativa", "em espera": "em espera", recusada: "recusada", desligada: "desligada", bloqueada: "bloqueada" };
 let state = null;
 
-function toast(text) {
-  const t = $("#toast");
-  t.textContent = text;
-  t.classList.add("show");
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("show"), 4500);
-}
+const n = (v) => Number(v).toLocaleString("pt-PT");
+const count = (v, one, many) => `${n(v)} ${v === 1 ? one : many}`;
+const alive = (i) => !["desligada", "bloqueada"].includes(i.status);
 
 async function post(url) {
+  let ok = false;
   try {
     const r = await fetch(url, { method: "POST" });
-    if (!r.ok) toast((await r.json().catch(() => ({}))).error || `Erro ${r.status}`);
+    ok = r.ok;
+    if (!ok) toast((await r.json().catch(() => ({}))).error || `Erro ${r.status}`);
   } catch {
     toast("A aplicação não está a responder.");
   }
-  refresh();
+  await refresh();
+  return ok;
 }
 
-// Só redesenha o que mudou, para os botões não fugirem debaixo do rato.
-function set(sel, html) {
-  const el = typeof sel === "string" ? $(sel) : sel;
-  if (el.dataset.html === html) return;
-  el.dataset.html = html;
-  el.innerHTML = html;
+/* ---------- instâncias ---------- */
+
+const act = (i, action, text, cls = "", value = "", title = "") =>
+  `<button class="${cls}" data-instance="${esc(i.name)}" data-action="${action}" data-n="${value}" title="${esc(title)}">${text}</button>`;
+
+function buttons(i) {
+  if (!alive(i)) return act(i, "retirar", "Tirar da lista", "small");
+  return act(i, "sair", "Sair", "small", "", "Sai de forma ordenada: avisa e passa o trabalho às outras")
+    + act(i, "desligar", "Desligar de repente", "small danger", "", "O processo morre sem avisar ninguém")
+    + act(i, "bloquear", "Bloquear", "small danger", "", "O processo fica ligado mas deixa de responder");
 }
 
-const stat = (label, value, cls = "", extra = "") =>
-  `<div class="stat ${cls}"><span>${esc(label)}</span><b>${esc(value)}</b>${extra ? `<small>${esc(extra)}</small>` : ""}</div>`;
-const n = (v) => Number(v).toLocaleString("pt-PT");
-const plural = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+function numbers(i) {
+  const [, one, many] = APP[i.group];
+  const parts = [`<span><b>${n(i.count)}</b> ${i.count === 1 ? one : many}</span>`];
+  if (i.partitions !== null) parts.unshift(i.partitions === "nenhuma" ? "<span>sem partições</span>" : `<span>${i.partitions.includes(",") ? "partições" : "partição"} <b>${esc(i.partitions)}</b></span>`);
+  if (i.repeated) parts.push(`<span class="warn">${count(i.repeated, "repetida", "repetidas")}</span>`);
+  if (i.errors) parts.push(`<span class="warn">${i.group === "receitas" ? `${n(i.errors)} com erro` : count(i.errors, "falha", "falhas")}</span>`);
+  return parts.join("");
+}
 
-function cards(sel, list, html, empty) {
-  const box = $(sel);
-  if (!list.length) return set(box, `<div class="empty">${empty}</div>`);
-  if (box.dataset.html) { box.innerHTML = ""; box.dataset.html = ""; }
+function detail(i) {
+  if (i.group === "receitas") {
+    if (!alive(i)) return "";
+    const speed = [[0, "normal"], [1000, "1 s"], [4000, "4 s"]].map(([ms, t]) => act(i, "atraso", t, i.delayMs === ms ? "on" : "", ms)).join("");
+    return `<span class="opt">Demora <span class="seg">${speed}</span></span>
+      <label class="opt"><input type="checkbox" data-fail="${esc(i.name)}" ${i.failing ? "checked" : ""}> responde com erro</label>`;
+  }
+  if (!i.last.length) return `<span class="soft">${i.status === "em espera" ? "assume se a ativa falhar" : i.status === "recusada" ? "continua a tentar entrar" : alive(i) ? "à espera de mensagens" : ""}</span>`;
+  return i.last.map((l) => {
+    const [key, number] = l.text.split(" ");
+    return `<span class="msg ${l.repeated ? "again" : ""}" title="${esc(l.text)}${l.repeated ? " (repetida)" : ""}"><i style="background:${KEY_COLOR[key] || "#8a919c"}"></i>${esc(key)} ${esc(number)}</span>`;
+  }).join("");
+}
+
+// Cada zona da linha é atualizada à parte: os botões ficam quietos e nenhum clique se perde.
+function renderApp(group, summary, list) {
+  const box = $(`[data-group="${group}"]`);
+  if (!box.firstChild) {
+    box.innerHTML = `<div class="app-h"><h3>${APP[group][0]}</h3><span class="sum"></span><button class="btn" data-add="${group}">Juntar instância</button></div><div class="rows"></div><p class="none">Sem instâncias.</p>`;
+  }
+  set(box.querySelector(".sum"), summary);
+  box.querySelector(".none").hidden = list.length > 0;
+  const rows = box.querySelector(".rows");
   const names = new Set(list.map((i) => i.name));
-  box.querySelectorAll(".card").forEach((c) => names.has(c.dataset.name) || c.remove());
+  [...rows.children].forEach((r) => names.has(r.dataset.name) || r.remove());
   for (const i of list) {
-    let card = box.querySelector(`[data-name="${CSS.escape(i.name)}"]`);
-    if (!card) {
-      card = document.createElement("div");
-      card.dataset.name = i.name;
-      box.appendChild(card);
+    let row = [...rows.children].find((r) => r.dataset.name === i.name);
+    if (!row) {
+      row = document.createElement("div");
+      row.dataset.name = i.name;
+      row.innerHTML = `<b class="name">${esc(i.name)}</b><span class="state"></span><span class="nums"></span><span class="acts"></span><div class="detail"></div>`;
+      rows.appendChild(row);
     }
-    card.className = `card ${i.group} ${["desligada", "bloqueada"].includes(i.status) ? "off" : ""}`;
-    set(card, html(i));
+    const cls = `inst ${i.status.replace(" ", "-")}`;
+    if (row.className !== cls) row.className = cls;
+    set(row.querySelector(".state"), STATE[i.status] || esc(i.status));
+    set(row.querySelector(".nums"), numbers(i));
+    set(row.querySelector(".acts"), buttons(i));
+    set(row.querySelector(".detail"), detail(i));
   }
 }
 
-const head = (i) => `<div class="card-h"><b>${esc(i.name)}</b><span>${esc(APP[i.group])}</span>
-  <span class="state ${esc(i.status.split(" ")[0])}">${esc(STATE[i.status] || i.status)}</span></div>`;
-const act = (i, action, text, cls = "", value = "") => `<button class="chip ${cls}" data-instance="${esc(i.name)}" data-action="${action}" data-n="${value}">${text}</button>`;
-const alive = (i) => !["desligada", "bloqueada"].includes(i.status);
-const ends = (i) => alive(i)
-  ? act(i, "sair", "Sair") + act(i, "desligar", "Desligar de repente", "danger") + act(i, "bloquear", "Bloquear", "danger")
-  : i.status === "bloqueada" ? act(i, "sair", "Retirar") : "";
-
-function subCard(i) {
-  const lines = i.last.map((l) => `<div class="${l.repeated ? "rep" : ""}" title="${esc(l.text)}"><span class="dot" style="background:${KEY_COLOR[l.text.split(" ")[0]] || "#8a919c"}"></span>${esc(l.text)}${l.repeated ? " · repetida" : ""}</div>`).join("");
-  return `${head(i)}
-    <div class="meta">${i.partitions === null ? "" : `<span>Partições <b>${esc(i.partitions)}</b></span>`}<span>Recebidas <b>${n(i.count)}</b></span>
-      ${i.repeated ? `<span class="rep">Repetidas <b>${n(i.repeated)}</b></span>` : ""}${i.errors ? `<span>Falhas <b>${n(i.errors)}</b></span>` : ""}</div>
-    <div class="last">${lines || "<div>à espera de mensagens</div>"}</div>
-    <div class="chips">${ends(i)}</div>`;
+function groupSummary(g, broker) {
+  if (!g) return "";
+  const parts = [`<b>${n(g.received)}</b> ${g.received === 1 ? "recebida" : "recebidas"}`,
+    g.pending ? `<span class="${g.pending > 12 ? "bad" : ""}">${n(g.pending)} por tratar</span>` : "nada por tratar"];
+  if (g.repeated) parts.push(`<span class="warn">${count(g.repeated, "repetida", "repetidas")}</span>`);
+  if (g.outOfOrder) parts.push(`<span class="warn">${n(g.outOfOrder)} fora de ordem</span>`);
+  if (g.failure) parts.push(`<span class="wait">${esc(g.failure.who)} falhou há ${n(g.failure.seconds)} s, o ${broker} ainda não passou o trabalho</span>`);
+  return parts.join(", ");
 }
 
-function respCard(i) {
-  const speeds = [[0, "Normal"], [1000, "Demora 1 s"], [4000, "4 s"]];
-  return `${head(i)}
-    <div class="meta">${i.partitions === null ? "" : `<span>Partições <b>${esc(i.partitions)}</b></span>`}<span>Tratados <b>${n(i.count)}</b></span>${i.errors ? `<span>Com erro <b>${n(i.errors)}</b></span>` : ""}</div>
-    ${alive(i) ? `<div class="chips">${speeds.map(([ms, t]) => act(i, "atraso", t, i.delayMs === ms ? "on" : "", ms)).join("")}${act(i, "erro", "Responde com erro", i.failing ? "on" : "", i.failing ? 0 : 1)}</div>` : ""}
-    <div class="chips">${ends(i)}</div>`;
+/* ---------- página ---------- */
+
+const figure = (label, value, note = "", cls = "") =>
+  `<div class="${cls}"><span>${esc(label)}</span><b>${esc(value)}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`;
+
+function now(sel, l) {
+  const el = $(sel);
+  el.className = `now ${l.tone}`;
+  if (el.textContent !== l.text) el.textContent = l.text;
 }
 
-function legend(sel, l) {
-  $(sel).className = `legend ${l.tone}`;
-  $(sel).textContent = l.text;
-}
+const mark = (sel, on) => document.querySelectorAll(sel).forEach((b) => {
+  b.classList.toggle("on", on(b));
+  b.setAttribute("aria-pressed", on(b));
+});
 
 function render(s) {
   state = s;
   const kafka = s.broker === "Kafka";
   document.body.dataset.platform = s.broker;
-  document.title = `Laboratório · ${s.broker}`;
-  $("#platform").textContent = s.broker;
-  $("#top").classList.toggle("prod", s.env === "Producao");
-  set("#envs", s.environments.map((e) => `<button data-env="${esc(e)}" class="${e === s.env ? "on" : ""} ${e === "Producao" ? "prod" : ""}">${esc(ENV[e] || e)}</button>`).join(""));
+  document.title = `${s.broker} · Laboratório de mensagens`;
+  document.querySelectorAll("[data-app]").forEach((a) => a.classList.toggle("on", a.dataset.app === s.broker));
+  set($("#envs"), s.environments.slice().sort((a) => (a === "Teste" ? -1 : 1)).map((e) => `<button data-env="${esc(e)}">${esc(ENV[e] || e)}</button>`).join(""));
+  mark("[data-env]", (b) => b.dataset.env === s.env);
   $("#conn").className = `conn ${s.connected === true ? "ok" : s.connected === false ? "bad" : ""}`;
   $("#conn span").textContent = s.connected === true ? `Ligado a ${s.address}` : s.connected === false ? `Sem ligação a ${s.address}` : "A verificar...";
 
   $("#mode-label").textContent = kafka ? "Repartição" : "Subscrição";
-  set("#modes", s.modes.map((m) => `<button data-mode="${m.id}" title="${esc(m.summary)}" class="${m.id === s.mode ? "on" : ""}">${esc(m.name)}</button>`).join(""));
+  set($("#modes"), s.modes.map((m) => `<button data-mode="${m.id}">${esc(m.name)}</button>`).join(""));
+  mark("[data-mode]", (b) => b.dataset.mode === s.mode);
+  mark("[data-commit]", (b) => b.dataset.commit === s.commit);
+  const mode = s.modes.find((m) => m.id === s.mode);
+  $("#mode-text").textContent = mode.summary;
   $("#commit-box").hidden = !kafka;
-  document.querySelectorAll("[data-commit]").forEach((b) => b.classList.toggle("on", b.dataset.commit === s.commit));
-  $("#delayed").hidden = !s.modes.find((m) => m.id === s.mode).allowsDelay;
+  $("#delayed").hidden = !mode.allowsDelay;
 
-  const p = s.publish;
+  const p = s.publish, q = s.requests;
+  const of = (g) => s.instances.filter((i) => i.group === g);
   $("#publish").textContent = p.running ? "Parar" : "Publicar";
   $("#publish").classList.toggle("stop", p.running);
-  document.querySelectorAll("#rate button").forEach((b) => b.classList.toggle("on", Number(b.dataset.ms) === p.intervalMs));
-  legend("#pub-legend", p.legend);
-  let html = stat("Enviadas", n(p.sent), "", kafka ? `por partição: ${p.lanes.map(n).join(" · ")}` : "");
-  for (const g of p.groups) {
-    const notes = [g.pending ? `${n(g.pending)} por tratar` : "nada por tratar"];
-    if (g.repeated) notes.push(plural(g.repeated, "repetida", "repetidas"));
-    if (g.outOfOrder) notes.push(`${n(g.outOfOrder)} fora de ordem`);
-    html += stat(APP[g.name], n(g.received), g.pending > 12 ? "bad" : g.repeated || g.outOfOrder ? "warn" : g.received ? "ok" : "", notes.join(" · "));
-  }
-  html += stat("Fila de erros", n(p.deadLetters), p.deadLetters ? "bad" : "");
-  html += stat("Atraso típico", p.delay === null ? "–" : `${n(p.delay)} ms`, "", "inclui 0,2 s de trabalho simulado");
-  set("#pub-stats", html);
-  cards("#subs", s.instances.filter((i) => i.group !== "receitas"), subCard, "Sem aplicações a ler. Junte instâncias ao Painel de estado ou à Qualidade.");
+  mark("#rate button", (b) => Number(b.dataset.ms) === p.intervalMs);
+  now("#pub-legend", p.legend);
+  set($("#pub-stats"), figure("Enviadas", n(p.sent), kafka ? `partições 0, 1 e 2: ${p.lanes.map(n).join(", ")}` : "")
+    + figure("Na fila de erros", n(p.deadLetters), "", p.deadLetters ? "bad" : "")
+    + figure("Do envio até ficar tratada", p.delay === null ? "–" : `${n(p.delay)} ms`, "inclui 0,2 s de trabalho simulado"));
+  // No arranque há um só passo óbvio: montar o exemplo.
+  const empty = s.instances.length === 0 && !p.sent && !mounting;
+  $("#pub-start").hidden = !empty;
+  $("#pub-stats").hidden = empty;
+  $("#publish").classList.toggle("primary", !empty);
+  $("#request").classList.toggle("primary", !empty);
+  for (const g of ["painel", "qualidade"]) renderApp(g, groupSummary(p.groups.find((x) => x.name === g), s.broker), of(g));
 
-  const q = s.requests;
   $("#request").textContent = q.running ? "Parar" : "Enviar pedidos";
   $("#request").classList.toggle("stop", q.running);
-  legend("#req-legend", q.legend);
-  set("#req-stats", stat("Com resposta", n(q.ok), q.ok ? "ok" : "") + stat("Com erro", n(q.errors), q.errors ? "warn" : "")
-    + stat("Sem resposta", n(q.timeouts), q.timeouts ? "bad" : "")
-    + stat("Tempo de resposta", q.p50 === null ? "–" : `${n(q.p50)} ms`, "", q.p95 === null ? "" : `95% até ${n(q.p95)} ms`));
-  cards("#resps", s.instances.filter((i) => i.group === "receitas"), respCard, "Sem serviços de receitas. Sem ninguém a responder, os pedidos ficam sem resposta.");
-  const label = { ok: "Resposta", erro: "Erro", "sem-resposta": "Sem resposta" };
-  set("#req-results", q.last.length === 0 ? `<div class="empty">Os resultados dos pedidos aparecem aqui.</div>`
-    : q.last.map((r) => `<div class="row"><span class="t">${r.time}</span><span>${esc(r.body)}</span><span class="${r.status}">${label[r.status]}</span><span class="t">${n(r.ms)} ms</span><span class="d" title="${esc(r.detail)}">${esc(r.detail)}</span></div>`).join(""));
+  now("#req-legend", q.legend);
+  set($("#req-stats"), figure("Com resposta", n(q.ok)) + figure("Com erro", n(q.errors), "", q.errors ? "warn" : "")
+    + figure("Sem resposta", n(q.timeouts), "", q.timeouts ? "bad" : "")
+    + figure("Tempo típico", q.p50 === null ? "–" : `${n(q.p50)} ms`, q.p95 === null ? "" : `95% até ${n(q.p95)} ms`));
+  renderApp("receitas", "", of("receitas"));
+  const label = { ok: "resposta", erro: "erro", "sem-resposta": "sem resposta" };
+  set($("#req-results"), !q.last.length ? "" : `<table><thead><tr><th>Hora</th><th>Lote</th><th>Resultado</th><th class="num">Tempo</th><th>Resposta</th></tr></thead><tbody>${
+    q.last.map((r) => `<tr class="${r.status}"><td>${r.time}</td><td>${esc(r.body)}</td><td>${label[r.status]}</td><td class="num">${n(r.ms)} ms</td><td title="${esc(r.detail)}">${esc(r.detail)}</td></tr>`).join("")}</tbody></table>`);
 
-  $("#log-last").textContent = s.log.length ? `${s.log[0].time} · ${s.log[0].who} ${s.log[0].text}` : "";
-  set("#log-body", s.log.map((e) => `<div class="${e.tone}"><span>${e.time}</span><b>${esc(e.who)}</b><span>${esc(e.text)}</span></div>`).join(""));
+  $("#log-last").textContent = s.log.length ? `${s.log[0].time} ${s.log[0].who} ${s.log[0].text}` : "";
+  set($("#log-body"), s.log.map((e) => `<div class="${e.tone}"><span>${e.time}</span><b>${esc(e.who)}</b><span>${esc(e.text)}</span></div>`).join(""));
 }
 
-document.addEventListener("click", (ev) => {
-  const b = ev.target.closest("button");
-  if (!b || !state) return;
+/* ---------- ações ---------- */
+
+let mounting = false;
+async function example() {
+  mounting = true;
+  $("#pub-start").hidden = true;
+  let ok = true;
+  for (const url of ["add/painel", "add/painel", "add/qualidade", "add/receitas", "add/receitas", `publish/${state.publish.intervalMs}`]) ok = ok && await post(`/api/${url}`);
+  mounting = false;
+  refresh();
+}
+
+function requests() {
+  if (state.requests.running) return post("/api/requests?count=0&timeout=0&invalid=false");
+  return post(`/api/requests?count=${Number($("#req-count").value) || 10}&timeout=${$("#req-timeout .on").dataset.v}&invalid=${$("#req-invalid").checked}`);
+}
+
+function action(b) {
   const d = b.dataset;
   if (d.env) {
-    if (d.env !== state.env && confirm(`Mudar para o ambiente ${ENV[d.env] || d.env}?\n\nTodas as instâncias e envios em curso são parados.`)) post(`/api/env/${d.env}`);
-  } else if (d.mode) { if (d.mode !== state.mode) post(`/api/mode/${d.mode}`); }
-  else if (d.commit) { if (d.commit !== state.commit) post(`/api/commit/${d.commit}`); }
-  else if (d.ms) { post(`/api/rate/${d.ms}`); }
-  else if (d.send) post(`/api/send/${d.send}`);
-  else if (d.add) post(`/api/add/${d.add}`);
-  else if (d.instance) post(`/api/instance/${d.instance}/${d.action}?n=${d.n || 0}`);
-  else if (d.v) document.querySelectorAll("#req-timeout button").forEach((x) => x.classList.toggle("on", x === b));
-  else if (b.id === "publish") post(`/api/publish/${state.publish.running ? 0 : state.publish.intervalMs}`);
-  else if (b.id === "rewind") post("/api/rewind");
-  else if (b.id === "reset") post("/api/reset");
-  else if (b.id === "request") post(state.requests.running ? "/api/requests?count=0&timeout=0&invalid=false"
-    : `/api/requests?count=${Number($("#req-count").value) || 10}&timeout=${$("#req-timeout .on").dataset.v}&invalid=${$("#req-invalid").checked}`);
+    const busy = state.instances.length > 0 || state.publish.running;
+    if (d.env === state.env || (busy && !confirm(`Mudar para ${ENV[d.env] || d.env}? As instâncias e os envios em curso são parados.`))) return null;
+    return post(`/api/env/${d.env}`);
+  }
+  if (d.mode) return d.mode === state.mode ? null : post(`/api/mode/${d.mode}`);
+  if (d.commit) return d.commit === state.commit ? null : post(`/api/commit/${d.commit}`);
+  if (d.ms) return post(`/api/rate/${d.ms}`);
+  if (d.send) return post(`/api/send/${d.send}`);
+  if (d.add) return post(`/api/add/${d.add}`);
+  if (d.instance) return post(`/api/instance/${d.instance}/${d.action}?n=${d.n || 0}`);
+  if (d.v) { mark("#req-timeout button", (x) => x === b); return null; }
+  if (b.id === "example") return example();
+  if (b.id === "publish") return post(`/api/publish/${state.publish.running ? 0 : state.publish.intervalMs}`);
+  if (b.id === "rewind") return post("/api/rewind");
+  if (b.id === "reset") return post("/api/reset");
+  if (b.id === "request") return requests();
+  return null;
+}
+
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button");
+  if (!b || !state) return;
+  const work = action(b);
+  if (!work) return;
+  b.classList.add("busy"); // vê-se logo que o clique contou
+  b.disabled = true;
+  try { await work; } finally { b.disabled = false; b.classList.remove("busy"); }
+});
+document.addEventListener("change", (ev) => {
+  const name = ev.target.dataset.fail;
+  if (name) post(`/api/instance/${name}/erro?n=${ev.target.checked ? 1 : 0}`);
 });
 
 async function refresh() {
