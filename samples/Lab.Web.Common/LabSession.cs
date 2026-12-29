@@ -162,21 +162,22 @@ public sealed class LabSession : IDisposable
         if (subs.Length == 0)
         {
             return groups.Any(g => g.Pending > 0)
-                ? new($"Ninguém está a ler. As mensagens não se perdem: ficam no {_broker.Name} à espera de uma instância.", "warn")
-                : new("Ainda ninguém está a ler. Monte o exemplo ou junte uma instância a uma das aplicações.");
+                ? new($"Ninguém está a receber, mas nada se perde: o {_broker.Name} guarda as mensagens.", "warn")
+                : new("Nenhuma aplicação está a receber. Junte uma instância.");
         }
 
         var late = groups.Where(g => g.Pending > 12 && subs.Any(i => i.App == g.Name) && !subs.Any(i => i.App == g.Name && i.Status == "a ligar")).ToArray();
         if (late.Length > 0)
         {
-            var advice = Kafka ? "junte outra (até 3, uma por partição)"
-                : _mode is "exclusive" or "failover" ? "neste modo só uma trabalha: mude para Shared ou Key_Shared" : "junte outra";
-            return new($"{Join(late.Select(g => $"{Apps[g.Name].Label}: {g.Pending} por tratar"))}. Cada instância trata cerca de 5 mensagens por segundo: {advice}.", "warn");
+            var advice = Kafka ? "junte outra instância (trabalham 3 no máximo, uma por partição)"
+                : _mode is "exclusive" or "failover" ? "neste modo só uma trabalha, mude para Shared ou Key_Shared" : "junte outra instância";
+            return new($"{Join(late.Select(g => $"{Apps[g.Name].Label}: {g.Pending} em espera"))}. Chegam mais depressa do que são tratadas: {advice}.", "warn");
         }
 
         var parts = new List<string>();
         var joining = subs.Where(i => i.Status == "a ligar").Select(i => i.Name).ToArray();
         if (joining.Length > 0) return new($"{Join(joining)} a entrar{(Kafka ? ": o Kafka demora alguns segundos a repartir as partições" : "")}.");
+        if (subs.Select(i => i.App).Distinct().Count() > 1) parts.Add("Cada aplicação recebe todas as mensagens.");
         foreach (var app in subs.GroupBy(i => i.App))
         {
             var working = app.Where(i => i.Status == "ativo" && (!Kafka || i.Partitions.Count > 0)).Select(i => i.Name).ToArray();
@@ -184,25 +185,23 @@ public sealed class LabSession : IDisposable
             var waiting = app.Where(i => i.Status == "em espera").Select(i => i.Name).ToArray();
             var refused = app.Where(i => i.Status == "recusada").Select(i => i.Name).ToArray();
             var label = Apps[app.Key].Label;
-            if (working.Length == 1) parts.Add($"{working[0]} recebe tudo o que vai para {label}.");
-            if (working.Length > 1) parts.Add($"{Join(working)} repartem {label}.");
-            if (idle.Length > 0 && working.Length >= 3) parts.Add($"{Join(idle)} sem partições: há 3 e cada uma só pode ter um dono.");
-            if (waiting.Length > 0) parts.Add($"{Join(waiting)} à espera, para assumir se a ativa falhar.");
-            if (refused.Length > 0) parts.Add($"{Join(refused)} recusada pelo broker: em Exclusive só entra uma.");
+            if (working.Length == 1 && parts.Count == 0) parts.Add($"{working[0]} trata de todas as mensagens.");
+            if (working.Length > 1) parts.Add($"{Join(working)} dividem o trabalho entre si.");
+            if (idle.Length > 0 && working.Length >= 3) parts.Add($"{Join(idle)} de reserva: no Kafka trabalham 3 no máximo, uma por partição.");
+            if (waiting.Length > 0) parts.Add($"{Join(waiting)} de reserva, para o caso de a ativa falhar.");
+            if (refused.Length > 0) parts.Add($"{Join(refused)} não entra: em Exclusive só pode haver uma.");
         }
 
         foreach (var g in groups.Where(g => g.Pending > 0 && subs.All(i => i.App != g.Name)))
             parts.Add($"{Apps[g.Name].Label} sem ninguém a ler: {g.Pending} à espera no {_broker.Name}.");
         if (parts.Count == 0) return new("A ligar as instâncias...");
         var disorder = groups.Sum(g => g.OutOfOrder);
-        if (_mode == "shared" && disorder > 0) parts.Add($"{disorder} chegaram fora de ordem: em Shared, uma instância rápida ultrapassa outra que ainda está a tratar a mesma máquina.");
-        if ((Kafka || _mode == "keyshared") && subs.Where(i => i.Status == "ativo").GroupBy(i => i.App).Any(a => a.Count() > 1))
-            parts.Add("Cada máquina vai sempre para a mesma instância.");
+        if (_mode == "shared" && disorder > 0) parts.Add($"{disorder} mensagens chegaram fora de ordem: é o preço do modo Shared.");
 
         if (_publishing is null && _sent.Count > 0 && groups.All(g => g.Pending == 0))
         {
             var repeated = groups.Sum(g => g.Repeated);
-            return new($"Envio parado e nada por tratar: nenhuma mensagem perdida{(repeated > 0 ? $", {repeated} repetidas. A aplicação tem de reconhecer as repetidas pelo identificador" : "")}.", "ok");
+            return new($"Todas as mensagens foram tratadas, nenhuma se perdeu{(repeated > 0 ? $". {repeated} chegaram repetidas" : "")}.", "ok");
         }
 
         if (_publishing is null && _sent.Count == 0) parts.Add("Carregue em Publicar.");
@@ -214,16 +213,16 @@ public sealed class LabSession : IDisposable
         if (_reqNotice is { Current: true } notice) return new(notice.Text, notice.Tone);
         var services = _instances.Where(i => i.App == Lotes && i.Alive).ToArray();
         if (services.Length == 0)
-            return new("Ninguém a responder: quem pede recebe \"sem resposta\" ao fim do tempo limite.", _timeouts > 0 ? "warn" : "");
+            return new("Ninguém está a responder.", _timeouts > 0 ? "warn" : "");
 
         var failing = services.Where(i => i.Failing).Select(i => i.Name).ToArray();
         var slow = services.Where(i => i.DelayMs > 0).ToArray();
         var parts = new List<string>();
-        if (failing.Length > 0) parts.Add($"{Join(failing)} a responder com erro: quem pediu sabe logo que falhou.");
+        if (failing.Length > 0) parts.Add($"{Join(failing)} a responder com erro. A máquina sabe logo que falhou.");
         if (slow.Length > 0)
-            parts.Add($"{Join(slow.Select(i => $"{i.Name} demora {i.DelayMs / 1000} s por pedido"))}: os pedidos que lhe calham fazem fila e podem passar o tempo limite, mesmo com outra instância livre.");
+            parts.Add($"{Join(slow.Select(i => i.Name))} a responder devagar. Os pedidos fazem fila, e quem espera demais fica sem resposta.");
         if (parts.Count > 0) return new(string.Join(" ", parts), "warn");
-        return new($"{Join(services.Select(i => i.Name))} {(services.Length > 1 ? "repartem os pedidos" : "trata todos os pedidos")}. Cada resposta volta a quem pediu, com o número do pedido.");
+        return new($"{Join(services.Select(i => i.Name))} {(services.Length > 1 ? "dividem os pedidos entre si" : "responde a todos os pedidos")}. Cada máquina recebe a resposta ao seu pedido.");
     }
 
     private void Log(string who, string text, string tone = "")
@@ -425,14 +424,14 @@ public sealed class LabSession : IDisposable
                 i.Errors++;
                 Log(i.Name, $"falhou {line.Body} ({line.Text})", "bad");
                 Tell(i.App, $"{i.Name} falhou {line.Key} ({line.Text}). " + (Kafka
-                    ? "É a aplicação que insiste, e as mensagens seguintes dessa partição esperam."
-                    : "O broker volta a entregá-la, e entretanto as outras continuam."), "warn", 5);
+                    ? "Volta a tentar, e as mensagens que vêm atrás na mesma partição esperam."
+                    : "Será entregue de novo mais tarde, e as outras continuam."), "warn", 5);
                 break;
             case "dlq":
                 _dead++;
                 group.Done.Add(line.Body ?? "");
                 Log(i.Name, $"desistiu de {line.Body}: foi para a fila de erros", "bad");
-                Tell(i.App, $"Ao fim de 3 tentativas, {line.Key} foi para a fila de erros: outro topic ({_topic}{Delivery.DeadLetterSuffix}), escrito pela aplicação. Não se perdeu e já não bloqueia nada.", "ok", 8);
+                Tell(i.App, $"Ao fim de 3 tentativas, {line.Key} foi posta de lado, na fila de erros. Não se perdeu e já não atrasa as outras.", "ok", 8);
                 break;
         }
     }
@@ -454,10 +453,10 @@ public sealed class LabSession : IDisposable
             var text = $"assumiu o trabalho de {failure.Who.Name} ao fim de {seconds.ToString("0.0", Pt)} s";
             Log(i.Name, text, "ok");
             Tell(i.App, $"{i.Name} {text}." + (Kafka && _commit == "auto"
-                ? $" Recebe de novo o que {failure.Who.Name} tratou desde a última confirmação (a cada 5 s): são as repetidas."
-                : $" Só volta a receber o que {failure.Who.Name} não chegou a confirmar."), "ok", 12);
+                ? $" Nada se perdeu, mas algumas mensagens podem chegar repetidas."
+                : $" Nada se perdeu."), "ok", 12);
             ResultStore.Save(_broker.Name, failure.Frozen ? "recuperacao_bloqueada" : "recuperacao_desligada",
-                new(seconds, null, null, Env, $"no Laboratório, modo {_platform.Modes.First(m => m.Id == _mode).Name}", DateTimeOffset.Now));
+                new(seconds, null, null, Env, $"modo {_platform.Modes.First(m => m.Id == _mode).Name}", DateTimeOffset.Now));
         }
 
         group.Owner[key] = i;
@@ -472,6 +471,34 @@ public sealed class LabSession : IDisposable
         var number = int.Parse(body.Split('#', ' ')[2], CultureInfo.InvariantCulture);
         if (number < group.Highest.GetValueOrDefault(key)) group.OutOfOrder++;
         else group.Highest[key] = number;
+    }
+
+    /// <summary>Mede quanto tempo outra instância leva a assumir o trabalho de uma que falhou. Usa os processos do laboratório.</summary>
+    public async Task MeasureRecoveryAsync(bool frozen)
+    {
+        await ResetAsync();
+        if (_mode == "shared") _mode = "keyshared"; // em Shared não há trabalho com dono, logo nada para assumir
+        await AddAsync(Monitorizacao);
+        await AddAsync(Monitorizacao);
+        await PublishAsync(300); // menos do que uma instância trata sozinha, para não medir também a fila
+        async Task<string> UntilAsync(int seconds, Func<string?> check)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed.TotalSeconds < seconds)
+            {
+                lock (_gate) if (check() is { } found) return found;
+                await Task.Delay(100);
+            }
+
+            throw new InvalidOperationException($"A medição de falhas não terminou em {seconds} s.");
+        }
+
+        // Espera que as duas estejam ligadas e que a que vai falhar tenha trabalho seu.
+        var target = await UntilAsync(40, () => _instances.All(i => i.Status is "ativo" or "em espera" or "recusada")
+            ? _groups[Monitorizacao].Owner.Values.GroupBy(i => i).Where(g => g.Key.Count >= 5).MaxBy(g => g.Count())?.Key.Name : null);
+        await InstanceAsync(target, frozen ? "bloquear" : "desligar", 0);
+        await UntilAsync(120, () => _groups[Monitorizacao].Failure is null ? "ok" : null);
+        await ResetAsync();
     }
 
     public async Task InstanceAsync(string name, string action, int n)
@@ -520,11 +547,11 @@ public sealed class LabSession : IDisposable
         target.Partitions.Clear();
         Log(target.Name, frozen ? "bloqueou: ligada mas sem responder" : "desligada de repente", "bad");
 
-        var what = frozen ? $"{target.Name} bloqueou: continua ligada mas não responde." : $"{target.Name} foi desligada sem avisar.";
+        var what = frozen ? $"{target.Name} bloqueou: está ligada mas não responde." : $"{target.Name} foi desligada sem avisar.";
         var then = !others ? $" Não há outra instância: as mensagens ficam no {_broker.Name} à espera."
-            : Kafka ? " O Kafka só dá por isso ao fim de 10 s sem sinal dela (é configurável; por omissão são 45 s). Até lá, as partições dela ficam paradas."
-            : frozen ? " A ligação continua aberta, por isso o Pulsar só dá por isso quando ela deixa de responder ao sinal de vida: pode levar perto de um minuto."
-            : " A ligação fechou-se e o Pulsar soube logo: outra instância assume quase de imediato.";
+            : Kafka ? " O Kafka espera 10 segundos por um sinal dela antes de passar o trabalho a outra."
+            : frozen ? " Como a ligação continua aberta, o Pulsar pode levar perto de um minuto a perceber."
+            : " O Pulsar percebe logo, porque a ligação se fechou.";
         Tell(target.App, what + then, "bad", frozen && !Kafka ? 75 : 20);
     }
 
@@ -534,7 +561,7 @@ public sealed class LabSession : IDisposable
         {
             _instances.Remove(target);
             Log(target.Name, "saiu e avisou");
-            Tell(target.App, $"{target.Name} saiu de forma ordenada: confirmou o que já tinha tratado e as outras ficaram logo com o trabalho.", "ok", 8);
+            Tell(target.App, $"{target.Name} saiu e avisou: as outras ficam logo com o trabalho.", "ok", 8);
         }
 
         try
@@ -629,7 +656,7 @@ public sealed class LabSession : IDisposable
             // No Kafka cada instância muda a posição das suas partições; no Pulsar basta uma pedir pela subscrição toda.
             targets = Kafka ? active : [.. active.GroupBy(i => i.App).Select(g => g.First())];
             Log("Lab", "voltar a ler os últimos 30 s");
-            Tell(Monitorizacao, $"A reler os últimos 30 segundos. O {_broker.Name} guarda as mensagens mesmo depois de lidas: contam como repetidas.", "", 10);
+            Tell(Monitorizacao, $"A reler os últimos 30 segundos. O {_broker.Name} guarda as mensagens mesmo depois de lidas: aparecem como repetidas.", "", 10);
         }
 
         foreach (var target in targets) await target.Process.StandardInput.WriteLineAsync("voltar 30");

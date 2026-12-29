@@ -8,29 +8,56 @@
 </head>
 <body>
 <header class="top">
-  <b class="brand">Laboratório de mensagens</b>
   <nav class="menu"><a href="#" data-app="Kafka">Kafka</a><a href="#" data-app="Pulsar">Pulsar</a><a href="/comparacao.html" class="on">Comparação</a></nav>
+  <div class="top-right"><span id="status" role="status"></span><button class="btn primary" id="measure">Medir</button></div>
 </header>
 <main class="page">
-  <section class="panel">
-    <h2>Desempenho <small>O mesmo teste nos dois, um de cada vez.</small></h2>
-    <div class="run"><button class="btn primary" id="both">Medir os dois</button><button class="btn" data-measure="Kafka">Só Kafka</button><button class="btn" data-measure="Pulsar">Só Pulsar</button></div>
-    <p class="now" id="status" role="status"></p>
-    <div class="metrics" id="charts"></div>
+  <h1 id="headline"></h1>
+
+  <section>
+    <h2>Aguenta o volume da fábrica?</h2>
+    <p class="answer" id="volume-answer"></p>
+    <div class="calc">
+      <label>Máquinas <input type="range" id="machines" min="0" max="100" value="43"><output id="machines-out"></output></label>
+      <label>Mensagens por segundo, cada uma <input type="number" id="per" min="0.1" max="1000" step="any" value="1"></label>
+    </div>
+    <div class="bars" id="volume"></div>
   </section>
-  <section class="panel"><h2>Diferenças no funcionamento</h2><div class="scroll"><table class="diff">
-    <tr><th></th><th>Kafka</th><th>Pulsar</th></tr>
-    <tr><td>Repartir trabalho</td><td>Por partições: cada uma tem um só dono. Com 3 partições, a 4.ª instância fica parada.</td><td>Pelo modo da subscrição: Exclusive, Failover, Shared ou Key_Shared.</td></tr>
-    <tr><td>Ordem</td><td>Garantida dentro de cada partição.</td><td>Garantida em Exclusive e Failover; por máquina em Key_Shared; não em Shared.</td></tr>
-    <tr><td>Confirmar leitura</td><td>Uma marca por partição ("li até aqui").</td><td>Mensagem a mensagem.</td></tr>
-    <tr><td>Mensagem com erro</td><td>A aplicação insiste e a partição espera.</td><td>O broker volta a entregá-la e as outras continuam.</td></tr>
-    <tr><td>Fila de erros em C#</td><td>Feita pela aplicação.</td><td>Feita pela aplicação (com DotPulsar 6.0.1).</td></tr>
-    <tr><td>Pedido-resposta</td><td>Feito pela aplicação.</td><td>Feito pela aplicação.</td></tr>
-    <tr><td>Entrega adiada</td><td>Não tem.</td><td>Tem, em Shared.</td></tr>
-  </table></div></section>
-  <section class="panel notes"><h2>O que estes números não dizem</h2>
-    <p>Vêm de uma máquina, com um só servidor de cada lado e sem replicação, e mudam de execução para execução. Servem para ver ordens de grandeza, não para escolher. Cada plataforma confirma como é habitual nela: Kafka em lote a cada 5 s, Pulsar mensagem a mensagem. Não foi testada a falha de um servidor, nem o custo de operar cada um.</p>
-    <p><b>Parte do atraso do Pulsar vem da biblioteca C#, não do servidor.</b> A DotPulsar 6.0.1 não liga a opção de rede TCP_NODELAY, e mensagens pequenas podem esperar cerca de 40 ms antes de sair. Num teste em Linux com essa opção forçada, 99% das mensagens em carga máxima passaram de menos de 49 ms para menos de 15 ms, e os pedidos feitos uns a seguir aos outros de 44 ms para 10 ms.</p></section>
+
+  <section>
+    <h2>Quanto tempo demora uma mensagem a chegar?</h2>
+    <p class="answer" id="time-answer"></p>
+    <div class="bars scale" id="time"></div>
+  </section>
+
+  <section>
+    <h2>Se um programa falhar, quanto tempo até outro assumir?</h2>
+    <p class="answer" id="fail-answer"></p>
+    <div class="bars" id="fail"></div>
+  </section>
+
+  <section>
+    <h2>Em que é que funcionam de forma diferente?</h2>
+    <div class="scroll"><table class="diff">
+      <tr><th></th><th>Kafka</th><th>Pulsar</th></tr>
+      <tr><td>Dividir o trabalho</td><td>Até ao número de partições (aqui, 3 programas)</td><td>Sem esse limite, em Shared e Key_Shared</td></tr>
+      <tr><td>Mensagem com erro</td><td>As que vêm atrás, na mesma partição, esperam</td><td>As outras continuam</td></tr>
+      <tr><td>Depois de uma falha</td><td>Repete as mensagens dos últimos segundos</td><td>Repete só as que estavam a meio</td></tr>
+      <tr><td>Entregar mais tarde</td><td>Não tem</td><td>Tem</td></tr>
+    </table></div>
+  </section>
+
+  <details class="more"><summary>Como foi medido, e o que fica de fora</summary><div>
+    <div class="scroll" id="numbers"></div>
+    <ul>
+      <li>Um servidor de cada, sem réplicas, neste ambiente. Com réplicas, os dois tendem a ficar mais lentos.</li>
+      <li>O Kafka está configurado para dar um programa como perdido ao fim de 10 s. De origem são 45 s.</li>
+      <li>Os tempos de falha são de um programa. Se faltar a energia ou a rede a uma máquina inteira, o Pulsar deve comportar-se como no caso "bloqueou". Não foi testado.</li>
+      <li>Parte do atraso do Pulsar vem da biblioteca C# (DotPulsar 6.0.1), que não liga a opção TCP_NODELAY. Num teste em Linux com ela forçada, os piores atrasos em carga máxima desceram de 49 para 15 ms.</li>
+      <li>O limite de programas por partição é o dos grupos clássicos do Kafka. As versões recentes têm share groups, que não usamos aqui.</li>
+      <li>Cada um confirma a leitura como é habitual: o Kafka a cada 5 s, o Pulsar mensagem a mensagem.</li>
+    </ul>
+  </div></details>
 </main>
 <div class="toast" id="toast" role="alert"></div>
 <script src="comum.js"></script>

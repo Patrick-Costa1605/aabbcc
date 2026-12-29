@@ -8,56 +8,54 @@
 </head>
 <body class="lab">
 <header class="top">
-  <b class="brand">Laboratório de mensagens</b>
   <nav class="menu"><a href="#" data-app="Kafka">Kafka</a><a href="#" data-app="Pulsar">Pulsar</a><a href="/comparacao.html">Comparação</a></nav>
   <div class="top-right">
-    <span class="conn" id="conn"><i></i><span>A verificar...</span></span>
-    <span class="opt">Ambiente <span class="seg" id="envs"></span></span>
-    <button class="btn" id="reset" title="Pára tudo, retira as instâncias e põe os números a zero">Recomeçar</button>
+    <span class="conn" id="conn"><i></i><span></span></span>
+    <span class="seg" id="envs"></span>
+    <button class="btn" id="reset" hidden>Recomeçar</button>
   </div>
 </header>
 
-<main class="grid">
-  <section class="panel">
-    <h2>Publicação <small>As máquinas publicam o seu estado. Cada aplicação recebe uma cópia de tudo.</small></h2>
-    <div class="settings">
-      <div class="opt"><span id="mode-label"></span><span class="seg" id="modes"></span>
-        <span class="opt" id="commit-box">Confirmar leitura <span class="seg" id="commit">
-          <button data-commit="auto" title="O habitual no Kafka: grava até onde leu de 5 em 5 segundos">a cada 5 s</button><button data-commit="mensagem" title="Grava depois de cada mensagem: menos repetidas, mais lento">a cada mensagem</button></span></span></div>
-      <p id="mode-text"></p>
-    </div>
-    <div class="bar-actions">
-      <button class="btn" id="publish">Publicar</button>
-      <span class="seg" id="rate"><button data-ms="1000">Lento</button><button data-ms="500">Normal</button><button data-ms="150">Rápido</button></span>
-      <span class="sep"></span>
-      <button class="btn" data-send="normal">Enviar uma</button>
-      <button class="btn" data-send="erro" title="Envia uma mensagem que falha sempre ao ser tratada">Enviar com erro</button>
-      <button class="btn" data-send="adiada" id="delayed" title="O Pulsar guarda-a e só a entrega daqui a 10 segundos">Entregar em 10 s</button>
-      <button class="btn" id="rewind" title="Volta a ler as mensagens dos últimos 30 segundos">Reler 30 s</button>
-    </div>
-    <p class="now" id="pub-legend" role="status"></p>
-    <div class="figures" id="pub-stats"></div>
-    <div class="start" id="pub-start" hidden><button class="btn primary" id="example">Montar exemplo</button> Junta 2 instâncias da Monitorização da Fábrica, 1 dos Alertas de Avaria e 2 da Configuração de Lotes, e começa a publicar.</div>
-    <div class="app" data-group="monitorizacao"></div>
-    <div class="app" data-group="avarias"></div>
-  </section>
-
-  <section class="panel">
-    <h2>Pedido-resposta <small>Uma máquina pergunta como deve produzir um lote e espera pela resposta.</small></h2>
-    <div class="bar-actions">
-      <button class="btn" id="request">Enviar pedidos</button>
-      <label class="opt">Quantos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
-      <span class="opt">Esperar até <span class="seg" id="req-timeout"><button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button></span></span>
-      <label class="opt" title="Um em cada quatro pedidos leva um lote inválido: o serviço responde com erro"><input type="checkbox" id="req-invalid"> incluir inválidos</label>
-    </div>
-    <p class="now" id="req-legend" role="status"></p>
-    <div class="figures" id="req-stats"></div>
-    <div class="app" data-group="lotes"></div>
-    <div class="results" id="req-results"></div>
-  </section>
+<main class="intro" id="intro" hidden>
+  <h1>As máquinas enviam mensagens.<br>O <span class="broker"></span> entrega-as a quem precisa.</h1>
+  <div class="flow">
+    <div class="node">Máquinas da fábrica</div><i></i><div class="node main broker"></div><i></i>
+    <div class="targets"><div class="node">Monitorização da Fábrica</div><div class="node">Alertas de Avaria</div></div>
+  </div>
+  <button class="btn primary big" id="example">Começar</button>
 </main>
 
-<details class="log"><summary>Atividade <span id="log-last"></span></summary><div id="log-body"></div></details>
+<main class="grid" id="lab" hidden>
+  <section class="panel">
+    <div class="title"><h2>As máquinas avisam</h2><span class="sum" id="sent"></span><button class="btn primary" id="publish">Publicar</button></div>
+    <p class="now" id="pub-legend" role="status"></p>
+    <div class="app" data-group="monitorizacao"></div>
+    <div class="app" data-group="avarias"></div>
+    <div class="whatif"><h3>E se...</h3>
+      <button class="btn" data-if="desligar">um programa se desligar?</button><button class="btn" data-if="bloquear">um programa bloquear?</button><button class="btn" data-send="erro">uma mensagem tiver um erro?</button><button class="btn" id="burst">chegarem mais mensagens?</button></div>
+    <div class="opt" id="mode-box"><span id="mode-label"></span><span class="seg" id="modes"></span><p id="mode-text"></p></div>
+    <details class="more"><summary>Mais opções</summary><div id="more-pub">
+      <div class="opt" id="commit-box"><span>Confirmar leitura</span><span class="seg" id="commit"><button data-commit="auto" title="O habitual no Kafka">a cada 5 s</button><button data-commit="mensagem" title="Menos repetidas, mais lento">a cada mensagem</button></span></div>
+      <div class="opt"><span>Ritmo</span><span class="seg" id="rate"><button data-ms="1000">Lento</button><button data-ms="500">Normal</button><button data-ms="150">Rápido</button></span></div>
+      <div class="opt"><button class="btn" data-send="normal">Enviar só uma</button><button class="btn" id="rewind">Reler os últimos 30 s</button><button class="btn" data-send="adiada" id="delayed">Enviar para entregar daqui a 10 s</button></div>
+    </div></details>
+  </section>
+
+  <section class="panel">
+    <div class="title"><h2>As máquinas perguntam</h2><span class="sum" id="answered"></span><button class="btn primary" id="request">Perguntar</button></div>
+    <p class="now" id="req-legend" role="status"></p>
+    <div class="app" data-group="lotes"></div>
+    <div class="whatif"><h3>E se...</h3>
+      <button class="btn" id="slow">a resposta demorar?</button><button class="btn" id="invalid">a pergunta estiver errada?</button></div>
+    <div class="results" id="req-results"></div>
+    <details class="more"><summary>Mais opções</summary><div>
+      <label class="opt"><span>Quantas perguntas</span><input type="number" id="req-count" value="10" min="1" max="1000"></label>
+      <div class="opt"><span>Esperar no máximo</span><span class="seg" id="req-timeout"><button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button></span></div>
+    </div></details>
+  </section>
+  <details class="log"><summary>Registo do que aconteceu</summary><div id="log-body"></div></details>
+</main>
+
 <div class="toast" id="toast" role="alert"></div>
 <script src="comum.js"></script>
 <script src="lab.js"></script>

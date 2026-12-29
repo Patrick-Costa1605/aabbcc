@@ -99,7 +99,7 @@ public static class LabHost
         var other = (builder.Configuration["Lab:OtherUrl"] ?? "").TrimEnd('/');
         var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
         api.MapGet("/measure", (Measurements m) => m.Status);
-        api.MapPost("/measure", (Measurements m) => Do(() => { m.Start(); return Task.CompletedTask; }));
+        api.MapPost("/measure", (bool? falhas, Measurements m) => Do(() => { m.Start(falhas == true); return Task.CompletedTask; }));
         // O menu leva de uma aplicação à outra: diz onde está e se está aberta.
         api.MapGet("/other", async () =>
         {
@@ -119,11 +119,11 @@ public static class LabHost
                 Pulsar = new { Results = ResultStore.Load("Pulsar"), Status = kafka ? theirs : m.Status },
             };
         });
-        api.MapPost("/compare/{platform}", (string platform, Measurements m, ILabBroker b) => Do(async () =>
+        api.MapPost("/compare/{platform}", (string platform, bool? falhas, Measurements m, ILabBroker b) => Do(async () =>
         {
-            if (platform == b.Name) { m.Start(); return; }
+            if (platform == b.Name) { m.Start(falhas == true); return; }
             HttpResponseMessage response;
-            try { response = await http.PostAsync($"{other}/api/measure", null); }
+            try { response = await http.PostAsync($"{other}/api/measure?falhas={falhas == true}", null); }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 throw new InvalidOperationException($"A aplicação {platform} não está aberta em {other}.");

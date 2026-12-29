@@ -15,7 +15,8 @@ public sealed class Measurements(ILabBroker broker, ILabPlatform platform, LabSe
 
     public MeasureStatus Status => new(!_task.IsCompleted, _step, _error);
 
-    public void Start()
+    /// <summary>Desempenho (uma plataforma de cada vez) ou falhas (as duas podem correr ao mesmo tempo: é quase só esperar).</summary>
+    public void Start(bool failures)
     {
         lock (_gate)
         {
@@ -24,10 +25,22 @@ public sealed class Measurements(ILabBroker broker, ILabPlatform platform, LabSe
             _step = "a preparar";
             _task = Task.Run(async () =>
             {
-                try { await RunAsync(); _step = "terminado"; }
+                try { await (failures ? FailuresAsync() : RunAsync()); _step = "terminado"; }
                 catch (Exception ex) { _error = ex.Message; _step = "falhou"; }
             });
         }
+    }
+
+    private async Task FailuresAsync()
+    {
+        try
+        {
+            _step = "a desligar um programa";
+            await lab.MeasureRecoveryAsync(frozen: false);
+            _step = "a bloquear um programa";
+            await lab.MeasureRecoveryAsync(frozen: true);
+        }
+        finally { await lab.ResetAsync(); }
     }
 
     private async Task RunAsync()
