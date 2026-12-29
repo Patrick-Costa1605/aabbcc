@@ -14,7 +14,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="wwwroot\**\*" />
+    <EmbeddedResource Include="wwwroot\app.css;wwwroot\*.html;wwwroot\lab.js;wwwroot\comparacao.js" />
+    <!-- Ficheiros de versões antigas: se o ZIP for extraído por cima, ficam na pasta e não podem entrar. -->
+    <Compile Remove="LabState.cs;Hub.cs;Scenarios.cs;NativeLab.cs;CodeSnippets.cs" />
   </ItemGroup>
 
   <ItemGroup>

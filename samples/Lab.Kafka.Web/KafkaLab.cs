@@ -41,10 +41,6 @@ public sealed class KafkaLab(IConfiguration config) : ILabBroker
     public Task<IReadOnlyList<string>> EnsureAsync(string env, IReadOnlyList<string> topics)
         => KafkaTopics.EnsureAsync(Address(env), topics.Select(t => (t, _partitions)));
 
-    // No Kafka um grupo novo começa no fim do topic; os grupos vazios expiram sozinhos.
-    public Task<string> FreshGroupAsync(string env, string topic, string group)
-        => Task.FromResult($"{group}-{Guid.NewGuid().ToString("N")[..6]}");
-
     public Task<Dictionary<string, int>> DescribeAsync(string env, IReadOnlyList<string> topics)
         => Task.Run(() => new Dictionary<string, int>(KafkaTopics.Describe(Address(env), topics)));
 }

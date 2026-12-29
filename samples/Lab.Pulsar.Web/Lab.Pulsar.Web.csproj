@@ -9,10 +9,9 @@
     <SelfContained Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</SelfContained>
   </PropertyGroup>
 
-  <!-- O código que aparece no ecrã é o próprio ficheiro que é compilado. -->
+  <!-- Ficheiros de versões antigas: se o ZIP for extraído por cima, ficam na pasta e não podem entrar. -->
   <ItemGroup>
-    <EmbeddedResource Include="PulsarPlatform.cs" LogicalName="aula/PulsarPlatform.cs" />
-    <EmbeddedResource Include="..\..\src\Lab.Messaging.Pulsar\PulsarMessageBus.cs" LogicalName="aula/PulsarMessageBus.cs" />
+    <Compile Remove="PulsarNative.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,16 +2,10 @@ using System.Text.Json;
 
 namespace Lab.Messaging.Web;
 
-/// <summary>Um número medido. Key é igual nas duas plataformas, para a dashboard os pôr lado a lado.</summary>
-public sealed record Metric(string Key, string Label, double Value, string Unit, string Explain);
+/// <summary>Um valor medido. A chave é igual nas duas plataformas, para se poderem comparar.</summary>
+public sealed record Measure(double Value, double? Min, double? Max, string Env, string Conditions, DateTimeOffset When);
 
-public sealed record ScenarioResult(string Id, string Title, string Headline, bool Good, Metric[] Metrics,
-    string Conditions, DateTimeOffset When);
-
-/// <summary>
-/// Guarda o último resultado de cada cenário numa pasta comum às duas aplicações,
-/// para a dashboard de qualquer uma mostrar Kafka e Pulsar lado a lado.
-/// </summary>
+/// <summary>Últimos valores de cada plataforma, numa pasta comum às duas aplicações.</summary>
 public static class ResultStore
 {
     private static readonly string Folder = Path.Combine(
@@ -21,31 +15,25 @@ public static class ResultStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly Lock Gate = new();
 
-    private static string File(string platform) => Path.Combine(Folder, $"resultados2-{platform.ToLowerInvariant()}.json");
+    private static string PathOf(string platform) => Path.Combine(Folder, $"comparacao-{platform.ToLowerInvariant()}.json");
 
-    public static Dictionary<string, ScenarioResult> Load(string platform)
+    public static Dictionary<string, Measure> Load(string platform)
     {
         lock (Gate)
         {
-            try
-            {
-                return JsonSerializer.Deserialize<Dictionary<string, ScenarioResult>>(System.IO.File.ReadAllText(File(platform)), Json) ?? [];
-            }
-            catch (Exception ex) when (ex is IOException or JsonException)
-            {
-                return [];
-            }
+            try { return JsonSerializer.Deserialize<Dictionary<string, Measure>>(File.ReadAllText(PathOf(platform)), Json) ?? []; }
+            catch (Exception ex) when (ex is IOException or JsonException) { return []; }
         }
     }
 
-    public static void Save(string platform, ScenarioResult result)
+    public static void Save(string platform, string key, Measure measure)
     {
-        var all = Load(platform);
-        all[result.Id] = result;
         lock (Gate)
         {
+            var all = Load(platform);
+            all[key] = measure;
             Directory.CreateDirectory(Folder);
-            System.IO.File.WriteAllText(File(platform), JsonSerializer.Serialize(all, Json));
+            File.WriteAllText(PathOf(platform), JsonSerializer.Serialize(all, Json));
         }
     }
 }

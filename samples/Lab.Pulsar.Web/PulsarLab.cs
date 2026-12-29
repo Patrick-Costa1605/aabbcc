@@ -31,13 +31,6 @@ public sealed class PulsarLab(IConfiguration config) : ILabBroker
     public Task<IReadOnlyList<string>> EnsureAsync(string env, IReadOnlyList<string> topics)
         => PulsarAdmin.EnsureAsync(Value(env, "AdminUrl"), Value(env, "Namespace"), topics);
 
-    // No Pulsar apaga-se a subscrição (criar sempre novas deixava mensagens guardadas para sempre).
-    public async Task<string> FreshGroupAsync(string env, string topic, string group)
-    {
-        await PulsarAdmin.DeleteSubscriptionAsync(Value(env, "AdminUrl"), Value(env, "Namespace"), topic, group);
-        return group;
-    }
-
     public async Task<Dictionary<string, int>> DescribeAsync(string env, IReadOnlyList<string> topics)
     {
         var existing = await PulsarAdmin.ListAsync(Value(env, "AdminUrl"), Value(env, "Namespace"));

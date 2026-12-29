@@ -4,78 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Laboratório de mensagens</title>
-  <link rel="stylesheet" href="app.css?v=4">
-  <link rel="stylesheet" href="lab.css?v=4">
+  <link rel="stylesheet" href="app.css">
 </head>
-<body>
-<header id="top">
-  <b id="brand">Laboratório de mensagens</b><span class="mute">C# · dados ilustrativos</span>
-  <nav><a href="/" class="cur">🧪 Laboratório</a><a href="/medicoes.html">📏 Medições</a><a href="/dashboard.html">📊 Comparação</a></nav>
-  <span class="spacer"></span><span class="row" id="envs"></span>
+<body class="lab">
+<header class="top" id="top">
+  <div class="brand"><b>Laboratório de mensagens</b><span class="platform" id="platform"></span></div>
+  <nav class="menu"><a href="/" class="on">Laboratório</a><a href="/comparacao.html">Comparação</a></nav>
+  <div class="seg" id="envs"></div>
+  <div class="top-right">
+    <span class="conn" id="conn"><i></i><span>A verificar...</span></span>
+    <button class="btn" id="reset">Repor</button>
+  </div>
 </header>
 
-<div class="lab">
-  <aside>
-    <section class="panel lesson">
-      <h3>1 · Lição guiada</h3>
-      <select id="lessons"></select>
-      <div class="row"><button class="primary big" id="next">Começar ▶</button><button id="restart">Recomeçar</button></div>
-      <div class="mute" id="progress"></div>
-    </section>
-    <section class="panel modes">
-      <h3>2 · Modo de leitura</h3>
-      <div id="modes"></div>
-      <p class="mute" id="mode-help"></p>
-    </section>
-    <section class="panel controls">
-      <h3>3 · Experimentar à mão</h3>
-      <div class="row" id="pubsub-controls">
-        <button data-act="add" data-name="A">➕ Painel</button>
-        <button data-act="add" data-name="B">➕ Qualidade</button>
-        <button data-act="send" data-n="1">✉️ Enviar 1</button>
-        <button data-act="send" data-n="12">✉️ Enviar 12</button>
-        <button data-act="flow" id="flow">▶ Envio contínuo</button>
-        <button data-act="burst" data-n="8">🔁 8 da mesma máquina</button>
-        <button data-act="error">⚠️ Enviar com erro</button>
-        <button data-act="rewind">⏪ Voltar 60 s</button>
-        <button data-act="delayed" data-n="10" id="delayed">⏰ Entregar daqui a 10 s</button>
-      </div>
-      <div class="row" id="rpc-controls">
-        <button data-act="add">➕ Serviço de receitas</button>
-        <button data-act="ask">❓ Fazer pedido</button>
-        <button data-act="ask" data-n="1">❓ Pedido inválido</button>
-      </div>
-      <label class="slider">Trabalho médio por mensagem: <b id="work-value"></b>
-        <input type="range" id="work" min="0" max="2000" step="100"><span class="mute">vale para os programas que ligar a seguir</span></label>
-      <div class="row">
-        <button data-pattern="pubsub">Publish/subscribe</button>
-        <button data-pattern="rpc">Pedido-resposta</button>
-        <button data-act="reset">🗑 Limpar tudo</button>
-      </div>
-    </section>
-  </aside>
+<main class="grid">
+  <section class="panel">
+    <div class="panel-h">
+      <div><h2>Publicação</h2>
+        <p class="hint">Instâncias da mesma aplicação repartem as mensagens. Aplicações diferentes recebem cada uma a sua cópia.</p></div>
+    </div>
+    <div class="options">
+      <span class="opt"><label id="mode-label"></label><span class="seg small" id="modes"></span></span>
+      <span class="opt" id="commit-box"><label>Confirmação</label><span class="seg small" id="commit">
+        <button data-commit="auto" title="Padrão do Kafka: as marcas de leitura são gravadas de 5 em 5 segundos">A cada 5 s</button><button data-commit="mensagem" title="Grava a marca depois de cada mensagem: menos repetidas, mais lento">Cada mensagem</button></span></span>
+    </div>
+    <div class="controls">
+      <button class="btn primary" id="publish">Publicar</button>
+      <span class="seg small" id="rate"><button data-ms="1000">Lento</button><button data-ms="500">Normal</button><button data-ms="150">Rápido</button></span>
+      <button class="btn" data-send="normal">Enviar 1</button>
+      <button class="btn" data-send="erro" title="Uma mensagem que falha sempre ao ser processada">Enviar com erro</button>
+      <button class="btn" data-send="adiada" id="delayed" title="O broker guarda-a e só a entrega daqui a 10 segundos">Entregar daqui a 10 s</button>
+      <button class="btn" id="rewind" title="Volta a ler os últimos 30 segundos">Reler 30 s</button>
+      <span class="spacer"></span>
+      <button class="btn add" data-add="painel">+ Painel de estado</button>
+      <button class="btn add" data-add="qualidade">+ Qualidade</button>
+    </div>
+    <div class="legend" id="pub-legend"></div>
+    <div class="stats" id="pub-stats"></div>
+    <div class="cards" id="subs"></div>
+  </section>
 
-  <main>
-    <div class="now" id="now"></div>
-    <div class="stage" id="stage">
-      <div class="col"><div class="node source" id="n-src"></div></div>
-      <div class="col">
-        <div class="node broker" id="n-broker"><div id="broker-title"></div><div id="lanes"></div></div>
-        <div class="node dlq" id="n-dlq"></div>
-      </div>
-      <div class="col" id="consumers"></div>
-      <div id="dots"></div>
+  <section class="panel">
+    <div class="panel-h">
+      <div><h2>Pedido-resposta</h2>
+        <p class="hint">Uma aplicação pergunta e espera. As instâncias do serviço repartem os pedidos. Se falhar, a resposta é um erro.</p></div>
     </div>
-    <div class="legend" id="legend"></div>
-    <div class="stats" id="stats"></div>
-    <div class="bottom">
-      <section class="panel"><h3>📜 O que aconteceu</h3><pre id="story"></pre></section>
-      <section class="panel"><h3>💻 O código C# que está a correr</h3><div class="row" id="code-tabs"></div>
-        <div class="mute" id="code-file"></div><pre id="code"></pre></section>
+    <div class="controls">
+      <label class="field">Pedidos <input type="number" id="req-count" value="10" min="1" max="1000"></label>
+      <span class="opt"><label>Espera</label><span class="seg small" id="req-timeout"><button data-v="1000">1 s</button><button data-v="3000" class="on">3 s</button><button data-v="5000">5 s</button></span></span>
+      <label class="field"><input type="checkbox" id="req-invalid"> cada 4.º inválido</label>
+      <button class="btn primary" id="request">Enviar pedidos</button>
+      <span class="spacer"></span>
+      <button class="btn add" data-add="receitas">+ Serviço de receitas</button>
     </div>
-  </main>
-</div>
+    <div class="legend" id="req-legend"></div>
+    <div class="stats" id="req-stats"></div>
+    <div class="cards" id="resps"></div>
+    <div class="results" id="req-results"></div>
+  </section>
+</main>
+
+<details class="log" id="log"><summary>Atividade <span id="log-last"></span></summary><div id="log-body"></div></details>
 <div class="toast" id="toast"></div>
-<script src="lab.js?v=4"></script>
+<script src="lab.js"></script>
 </body>
 </html>

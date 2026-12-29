@@ -24,10 +24,6 @@ public interface ILabBroker
     ILabBus CreateBus(string env, BusSpec spec);
     Task<IReadOnlyList<string>> EnsureAsync(string env, IReadOnlyList<string> topics);
 
-    /// <summary>
-    /// Nome de um grupo sem nada por ler, para um cenário não receber o que outro publicou antes.
-    /// </summary>
-    Task<string> FreshGroupAsync(string env, string topic, string group);
 
     /// <summary>Por topic: número de partições (Kafka) ou 1 (Pulsar); 0 se não existir.</summary>
     Task<Dictionary<string, int>> DescribeAsync(string env, IReadOnlyList<string> topics);

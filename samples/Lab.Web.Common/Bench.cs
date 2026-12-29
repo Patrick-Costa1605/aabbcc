@@ -9,7 +9,7 @@ public sealed record BenchResult(int Count, int Received, double SendPerSecond, 
 public static class Bench
 {
     public static async Task<BenchResult> RunAsync(ILabBroker broker, string env, IMessageBus bus, string subject,
-        int count, int size, int parallel, TimeSpan timeout, CancellationToken ct)
+        int count, int size, int parallel, TimeSpan timeout, CancellationToken ct, int paceMs = 0)
     {
         await broker.EnsureAsync(env, [subject, subject + Delivery.DeadLetterSuffix]);
 
@@ -50,8 +50,12 @@ public static class Bench
         var start = clock.Elapsed.TotalSeconds;
         await Parallel.ForEachAsync(Enumerable.Range(0, count),
             new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
-            async (i, token) => await bus.PublishAsync(subject,
-                string.Create(CultureInfo.InvariantCulture, $"{run}|{i}|{clock.Elapsed.TotalMilliseconds}|{filler}"), $"k{i % 100}", token));
+            async (i, token) =>
+            {
+                if (paceMs > 0) await Task.Delay(paceMs, token);
+                await bus.PublishAsync(subject,
+                    string.Create(CultureInfo.InvariantCulture, $"{run}|{i}|{clock.Elapsed.TotalMilliseconds}|{filler}"), $"k{i % 100}", token);
+            });
         var sentAt = clock.Elapsed.TotalSeconds - start;
 
         try { await done.Task.WaitAsync(timeout, ct); }

@@ -1,23 +1,29 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.Configuration;
 
 namespace Lab.Messaging.Web;
 
-/// <summary>O que um consumidor conta ao programa principal, uma linha JSON de cada vez.</summary>
+/// <summary>O que uma instância conta ao programa principal, uma linha JSON de cada vez.</summary>
 public sealed record WorkerLine(string T, string? Key = null, string? Body = null, string? Source = null,
-    string? Id = null, int[]? Partitions = null, string? Text = null);
+    int[]? Partitions = null, string? Text = null);
 
 /// <summary>
-/// Um consumidor como programa à parte, como numa fábrica: pode ser morto ou congelado a sério,
-/// sem avisar ninguém. É o mesmo executável, arrancado com --worker.
+/// Uma instância como programa à parte: pode ser morta ou bloqueada a sério, sem avisar ninguém.
+/// É o mesmo executável, arrancado com --worker.
 /// </summary>
 public static class Worker
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly Lock Output = new();
 
-    public static WorkerLine? Parse(string line) => line.StartsWith('{') ? JsonSerializer.Deserialize<WorkerLine>(line, Json) : null;
+    public static WorkerLine? Parse(string line)
+    {
+        try { return line.StartsWith('{') ? JsonSerializer.Deserialize<WorkerLine>(line, Json) : null; }
+        catch (JsonException) { return null; }
+    }
 
     private static void Emit(WorkerLine line)
     {
@@ -26,76 +32,68 @@ public static class Worker
 
     public static async Task RunAsync(IConfiguration config, ILabBroker broker, ILabPlatform platform)
     {
-        if (config["kind"] == "lab")
+        string Value(string key) => config[key] ?? throw new InvalidOperationException($"Falta --{key}");
+
+        // "sair" (ou o programa principal desaparecer) = saída ordenada.
+        var commands = Channel.CreateUnbounded<string>();
+        using var stop = new CancellationTokenSource();
+        _ = Task.Run(async () =>
         {
-            var commands = System.Threading.Channels.Channel.CreateUnbounded<string>();
-            using var stop = new CancellationTokenSource();
-            _ = Task.Run(async () =>
-            {
-                while (await Console.In.ReadLineAsync() is { } command && command != "sair") commands.Writer.TryWrite(command);
-                stop.Cancel();
-            });
-            var settings = new ConsumerSettings(config["env"]!, config["name"]!, config["subject"]!, config["group"]!,
-                config["mode"]!, int.Parse(config["work"] ?? "0"));
-            await platform.ConsumeAsync(settings, Emit, commands.Reader, stop.Token);
+            while (await Console.In.ReadLineAsync() is { } command && command != "sair") commands.Writer.TryWrite(command);
+            stop.Cancel();
+        });
+
+        if (Value("kind") == "subscritor")
+        {
+            await platform.ConsumeAsync(new ConsumerSettings(Value("env"), Value("name"), Value("topic"), Value("group"),
+                Value("mode"), Value("commit") == "mensagem", int.Parse(Value("work"))), Emit, commands.Reader, stop.Token);
             return;
         }
 
-        var env = config["env"]!;
-        var name = config["name"]!;
-        var subject = config["subject"]!;
-        var group = config["group"]!;
-        var respond = config["kind"] == "resp";
-        var work = int.Parse(config["work"] ?? "0");
+        await RespondAsync(Value("env"), Value("name"), Value("topic"), Value("group"), broker, commands.Reader, stop.Token);
+    }
 
+    private static async Task RespondAsync(string env, string name, string topic, string group, ILabBroker broker,
+        ChannelReader<string> commands, CancellationToken ct)
+    {
+        var delay = 0;
+        var failing = false;
         await using var bus = broker.CreateBus(env, new BusSpec(name)
         {
-            // Cada plataforma na sua forma habitual: o Kafka confirma em lote a cada 5 s (padrão);
-            // o Pulsar confirma mensagem a mensagem, sem esperar.
-            PeriodicAck = broker.HasPartitions,
-            RetryDelayMs = 1500,
             Assigned = list => Emit(new("part", Partitions: [.. list])),
             Revoked = list => Emit(new("revoked", Partitions: [.. list])),
-            DeadLettered = (_, message, error) => Emit(new("dlq", message.Key, message.Body, message.Source, Text: error)),
+        });
+        await using var subscription = bus.Respond(topic, group, async (request, token) =>
+        {
+            if (delay > 0) await Task.Delay(delay, token);
+            var error = failing || request.Body.Contains("INVALIDO", StringComparison.Ordinal);
+            Emit(new(error ? "fail" : "msg", request.Key, request.Body, request.Source));
+            return error
+                ? Reply.Error(failing ? $"{name} está a responder com erro" : "Lote inválido")
+                : Reply.Ok($"Receita RCP-{request.Body.Sum(c => c) % 900 + 100} · {name}");
         });
 
-        async Task Handle(Envelope message, CancellationToken ct)
+        try
         {
-            var id = message.Header(MessageHeaders.MessageId);
-            if (message.Body.Contains("AVARIA", StringComparison.Ordinal))
+            if (!broker.HasPartitions)
             {
-                Emit(new("fail", message.Key, message.Body, message.Source, id));
-                throw new InvalidOperationException("base de dados indisponível (simulado)");
+                await Task.Delay(1200, ct); // o cliente Pulsar liga em segundo plano
+                Emit(new("status", Text: "ativo"));
             }
 
-            if (work > 0) await Task.Delay(work, ct);
-            Emit(new("msg", message.Key, message.Body, message.Source, id));
-        }
-
-        await using var subscription = respond
-            ? bus.Respond(subject, group, async (request, ct) =>
+            await foreach (var command in commands.ReadAllAsync(ct))
             {
-                await Handle(request, ct);
-                return request.Body.Contains("INVALIDO", StringComparison.Ordinal)
-                    ? Reply.Error($"Lote inválido ({name})")
-                    : Reply.Ok($"RCP-{request.Body.Sum(c => c) % 900 + 100} ({name})");
-            })
-            : bus.Subscribe(subject, group, Handle);
-
-        if (!broker.HasPartitions)
-        {
-            await Task.Delay(1500); // o cliente Pulsar liga em segundo plano
-            Emit(new("part", Partitions: []));
+                if (command.StartsWith("atraso ", StringComparison.Ordinal)) delay = int.Parse(command[7..]);
+                if (command.StartsWith("erro ", StringComparison.Ordinal)) failing = command[5..] == "1";
+            }
         }
-
-        // "sair" (ou o programa principal desaparecer) = saída ordenada, a confirmar o que falta.
-        while (await Console.In.ReadLineAsync() is { } command && command != "sair")
+        catch (OperationCanceledException)
         {
         }
     }
 
     /// <summary>Arranca outro processo deste mesmo programa.</summary>
-    public static Process Start(IEnumerable<string> args)
+    public static Process Start(IReadOnlyDictionary<string, string> options)
     {
         var info = new ProcessStartInfo(Environment.ProcessPath!)
         {
@@ -103,7 +101,7 @@ public static class Worker
             RedirectStandardInput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardOutputEncoding = Encoding.UTF8,
             CreateNoWindow = true,
         };
         // "dotnet App.dll" precisa da dll; o executável próprio não.
@@ -112,9 +110,12 @@ public static class Worker
             info.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
         }
 
-        info.ArgumentList.Add("--worker");
-        info.ArgumentList.Add("true");
-        foreach (var arg in args) info.ArgumentList.Add(arg);
+        foreach (var (key, value) in options.Prepend(new("worker", "true")))
+        {
+            info.ArgumentList.Add($"--{key}");
+            info.ArgumentList.Add(value);
+        }
+
         return Process.Start(info)!;
     }
 }

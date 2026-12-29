@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparação · Kafka e Pulsar</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Laboratório de mensagens</b></div>
+  <nav class="menu"><a href="/">Laboratório</a><a href="/comparacao.html" class="on">Comparação</a></nav>
+  <div class="top-right"><button class="btn primary" id="both">Medir os dois</button><button class="btn" data-measure="Kafka">Só Kafka</button><button class="btn" data-measure="Pulsar">Só Pulsar</button></div>
+</header>
+<main class="page">
+  <div class="legend" id="status"></div>
+  <div class="charts" id="charts"></div>
+  <section class="panel"><h2>Diferenças no funcionamento</h2><div class="scroll"><table>
+    <tr><th></th><th>Kafka</th><th>Pulsar</th></tr>
+    <tr><td>Repartir trabalho</td><td>Por partições: cada uma tem um só dono. Com 3 partições, a 4.ª instância fica parada.</td><td>Pelo modo da subscrição: Exclusive, Failover, Shared ou Key_Shared.</td></tr>
+    <tr><td>Ordem</td><td>Garantida dentro de cada partição.</td><td>Garantida em Exclusive e Failover; por máquina em Key_Shared; não em Shared.</td></tr>
+    <tr><td>Confirmar leitura</td><td>Uma marca por partição ("li até aqui").</td><td>Mensagem a mensagem.</td></tr>
+    <tr><td>Mensagem com erro</td><td>A aplicação insiste e a partição espera.</td><td>O broker volta a entregá-la e as outras continuam.</td></tr>
+    <tr><td>Fila de erros em C#</td><td>Feita pela aplicação.</td><td>Feita pela aplicação (com DotPulsar 6.0.1).</td></tr>
+    <tr><td>Pedido-resposta</td><td>Feito pela aplicação.</td><td>Feito pela aplicação.</td></tr>
+    <tr><td>Entrega adiada</td><td>Não tem.</td><td>Tem, em Shared.</td></tr>
+  </table></div></section>
+  <section class="panel"><h2>O que estes números não dizem</h2>
+    <p class="hint">Vêm de uma máquina, com um só servidor de cada lado e sem replicação, e mudam de execução para execução. Servem para ver ordens de grandeza, não para escolher. Cada plataforma confirma como é habitual nela: Kafka em lote a cada 5 s, Pulsar mensagem a mensagem. Não foi testada a falha de um servidor, nem o custo de operar cada um.</p>
+    <p class="hint"><b>Parte do atraso do Pulsar vem da biblioteca C#, não do servidor.</b> A DotPulsar 6.0.1 não liga a opção de rede TCP_NODELAY, e mensagens pequenas podem esperar cerca de 40 ms antes de sair. Num teste em Linux com essa opção forçada, 99% das mensagens em carga máxima passaram de menos de 49 ms para menos de 15 ms, e os pedidos feitos uns a seguir aos outros de 44 ms para 10 ms.</p></section>
+</main>
+<div class="toast" id="toast"></div>
+<script src="comparacao.js"></script>
+</body>
+</html>

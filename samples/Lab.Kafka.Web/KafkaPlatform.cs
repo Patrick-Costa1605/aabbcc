@@ -1,20 +1,21 @@
 using System.Threading.Channels;
 using Confluent.Kafka;
+using Confluent.Kafka.Admin;
 using Lab.Messaging.Kafka;
 using Microsoft.Extensions.Configuration;
 
 namespace Lab.Messaging.Web;
 
-/// <summary>Kafka "a direito", com Confluent.Kafka. Este ficheiro é o que aparece no ecrã do laboratório.</summary>
+/// <summary>Kafka "a direito", com Confluent.Kafka.</summary>
 public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
 {
     private string Bootstrap(string env) => config[$"Environments:{env}:BootstrapServers"]!;
 
     public IReadOnlyList<LabMode> Modes { get; } =
     [
-        new("range", "Grupo · Range",
-            "Cada partição é lida por um só programa do grupo. Quando alguém entra ou sai, todos largam as partições e voltam a recebê-las."),
-        new("cooperative", "Grupo · CooperativeSticky",
+        new("range", "Range",
+            "Cada partição é lida por uma só instância. Quando alguém entra ou sai, todas largam as partições e voltam a recebê-las."),
+        new("cooperative", "CooperativeSticky",
             "A mesma regra, mas quando alguém entra ou sai só mudam de dono as partições necessárias. As outras continuam a trabalhar."),
     ];
 
@@ -23,9 +24,35 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
 
     public ILabSender CreateSender(string env, string topic) => new Sender(Bootstrap(env), topic);
 
+    public Task<string> CreateGroupAsync(string env, string topic, string name, bool fromNow) => Task.Run(() =>
+    {
+        var group = $"{name}-{Guid.NewGuid().ToString("N")[..6]}";
+        if (!fromNow) return group;
+
+        // Marca o fim de cada partição como ponto de partida do grupo.
+        using var consumer = new ConsumerBuilder<Ignore, Ignore>(new ConsumerConfig
+        {
+            BootstrapServers = Bootstrap(env), GroupId = group, EnableAutoCommit = false,
+        }).Build();
+        using var admin = new DependentAdminClientBuilder(consumer.Handle).Build();
+        var partitions = admin.GetMetadata(topic, TimeSpan.FromSeconds(10)).Topics[0].Partitions;
+        consumer.Commit(partitions.Select(p =>
+        {
+            var tp = new TopicPartition(topic, p.PartitionId);
+            return new TopicPartitionOffset(tp, consumer.QueryWatermarkOffsets(tp, TimeSpan.FromSeconds(10)).High);
+        }));
+        return group;
+    });
+
+    public async Task DeleteTopicsAsync(string env, IReadOnlyList<string> topics)
+    {
+        using var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = Bootstrap(env) }).Build();
+        try { await admin.DeleteTopicsAsync(topics); }
+        catch (DeleteTopicsException) { /* algum já não existia */ }
+    }
+
     private sealed class Sender(string bootstrap, string topic) : ILabSender
     {
-        #region aula:enviar Enviar uma mensagem
         private readonly IProducer<string, string> _producer = new ProducerBuilder<string, string>(
             new ProducerConfig { BootstrapServers = bootstrap, LingerMs = 0, MessageTimeoutMs = 10000 }).Build();
 
@@ -35,7 +62,6 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
             var sent = await _producer.ProduceAsync(topic, new Message<string, string> { Key = key, Value = body });
             return sent.Partition.Value;
         }
-        #endregion
 
         public ValueTask DisposeAsync()
         {
@@ -46,7 +72,6 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
 
     public async Task ConsumeAsync(ConsumerSettings s, Action<WorkerLine> emit, ChannelReader<string> commands, CancellationToken ct)
     {
-        #region aula:ligar Ligar um consumidor
         var consumer = new ConsumerBuilder<string, string>(new ConsumerConfig
         {
             BootstrapServers = Bootstrap(s.Env),
@@ -55,8 +80,8 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
             AutoOffsetReset = AutoOffsetReset.Latest,
             SessionTimeoutMs = 10000,          // sem sinal durante 10 s, o grupo considera-o morto
             EnableAutoOffsetStore = false,     // só se marca depois de processar
-            EnableAutoCommit = true,
-            AutoCommitIntervalMs = 5000,       // as marcas são gravadas de 5 em 5 s
+            EnableAutoCommit = !s.CommitEach,
+            AutoCommitIntervalMs = 5000,       // em modo automático, as marcas são gravadas de 5 em 5 s
             PartitionAssignmentStrategy = s.Mode == "cooperative"
                 ? PartitionAssignmentStrategy.CooperativeSticky
                 : PartitionAssignmentStrategy.Range,
@@ -66,7 +91,6 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
         .Build();
 
         consumer.Subscribe(s.Topic);
-        #endregion
 
         using var deadLetters = new ProducerBuilder<string, string>(new ProducerConfig { BootstrapServers = Bootstrap(s.Env) }).Build();
         try
@@ -78,15 +102,14 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
                     if (command.StartsWith("voltar ")) Rewind(consumer, int.Parse(command[7..]));
                 }
 
-                #region aula:receber Receber, processar e confirmar
                 var result = consumer.Consume(TimeSpan.FromMilliseconds(100));
                 if (result?.Message is null) continue;
 
                 var source = $"p{result.Partition.Value}@{result.Offset.Value}";
                 await ProcessAsync(result.Message.Key, result.Message.Value, source);
 
-                consumer.StoreOffset(result);  // "li até aqui" (gravado no próximo commit automático)
-                #endregion
+                if (s.CommitEach) consumer.Commit(result);  // grava já "li até aqui"
+                else consumer.StoreOffset(result);          // fica para o próximo commit automático
             }
         }
         catch (OperationCanceledException)
@@ -98,7 +121,6 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
             consumer.Dispose();
         }
 
-        #region aula:erro Quando o processamento falha
         async Task ProcessAsync(string key, string body, string source)
         {
             // O Kafka não repete por nós: a aplicação insiste na MESMA mensagem, e a partição espera.
@@ -119,10 +141,8 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
             await deadLetters.ProduceAsync(s.Topic + ".dlq", new Message<string, string> { Key = key, Value = body }, ct);
             emit(new("dlq", key, body, source));
         }
-        #endregion
     }
 
-    #region aula:voltar Voltar a ler o que já passou
     private static void Rewind(IConsumer<string, string> consumer, int seconds)
     {
         if (consumer.Assignment.Count == 0) return;
@@ -132,5 +152,4 @@ public sealed class KafkaPlatform(IConfiguration config) : ILabPlatform
             consumer.Assignment.Select(p => new TopicPartitionTimestamp(p, since)), TimeSpan.FromSeconds(5));
         foreach (var offset in offsets.Where(o => o.Offset != Offset.End && o.Offset != Offset.Unset)) consumer.Seek(offset);
     }
-    #endregion
 }

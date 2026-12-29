@@ -8,7 +8,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Lab.Messaging.Web;
 
-/// <summary>Pulsar "a direito", com DotPulsar. Este ficheiro é o que aparece no ecrã do laboratório.</summary>
+/// <summary>Pulsar "a direito", com DotPulsar.</summary>
 public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
 {
     private string Value(string env, string key) => config[$"PulsarEnvironments:{env}:{key}"]!;
@@ -16,10 +16,10 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
 
     public IReadOnlyList<LabMode> Modes { get; } =
     [
-        new("exclusive", "Exclusive", "Só um programa pode estar ligado à subscrição. Os outros são recusados. A ordem é a do envio."),
-        new("failover", "Failover", "Um programa trabalha e os restantes esperam. Se o ativo sair, outro assume. A ordem mantém-se."),
-        new("shared", "Shared", "Todos trabalham, sem limite de partições. A ordem por máquina não é garantida. Permite entrega adiada.", AllowsDelay: true),
-        new("keyshared", "Key_Shared", "Todos trabalham e cada máquina (chave) vai sempre para o mesmo programa enquanto o grupo não muda."),
+        new("exclusive", "Exclusive", "Só uma instância pode estar ligada. As outras são recusadas. A ordem é a do envio."),
+        new("failover", "Failover", "Uma instância trabalha e as outras esperam. Se a ativa falhar, outra assume. A ordem mantém-se."),
+        new("shared", "Shared", "Todas trabalham, sem limite de partições, mas as mensagens da mesma máquina podem chegar fora de ordem.", AllowsDelay: true),
+        new("keyshared", "Key_Shared", "Todas trabalham e cada máquina vai sempre para a mesma instância, por isso a ordem mantém-se."),
     ];
 
     public async Task EnsureAsync(string env, IReadOnlyList<string> topics)
@@ -27,9 +27,20 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
 
     public ILabSender CreateSender(string env, string topic) => new Sender(Value(env, "ServiceUrl"), Full(env, topic));
 
+    public async Task<string> CreateGroupAsync(string env, string topic, string name, bool fromNow)
+    {
+        await PulsarAdmin.DeleteSubscriptionAsync(Value(env, "AdminUrl"), Value(env, "Namespace"), topic, name);
+        if (fromNow) await PulsarAdmin.CreateSubscriptionAsync(Value(env, "AdminUrl"), Value(env, "Namespace"), topic, name);
+        return name;
+    }
+
+    public async Task DeleteTopicsAsync(string env, IReadOnlyList<string> topics)
+    {
+        foreach (var topic in topics) await PulsarAdmin.DeleteTopicAsync(Value(env, "AdminUrl"), Value(env, "Namespace"), topic);
+    }
+
     private sealed class Sender : ILabSender
     {
-        #region aula:enviar Enviar uma mensagem
         private readonly IPulsarClient _client;
         private readonly IProducer<string> _producer;
 
@@ -49,7 +60,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
             await _producer.Send(metadata, body, limit.Token);
             return -1;                                           // topic sem partições
         }
-        #endregion
 
         public async ValueTask DisposeAsync()
         {
@@ -60,7 +70,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
 
     public async Task ConsumeAsync(ConsumerSettings s, Action<WorkerLine> emit, ChannelReader<string> commands, CancellationToken ct)
     {
-        #region aula:ligar Ligar um consumidor
         await using var client = PulsarClient.Builder().ServiceUrl(new Uri(Value(s.Env, "ServiceUrl"))).Build();
         await using var consumer = client.NewConsumer(Schema.String)
             .Topic(Full(s.Env, s.Topic))
@@ -76,7 +85,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
             .InitialPosition(SubscriptionInitialPosition.Latest)
             .MessagePrefetchCount(10)
             .Create();
-        #endregion
 
         var watch = WatchAsync(consumer, emit, ct);
         await using var deadLetters = client.NewProducer(Schema.String).Topic(Full(s.Env, s.Topic + ".dlq")).Create();
@@ -95,7 +103,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
             {
                 try
                 {
-                    #region aula:receber Receber, processar e confirmar
                     var message = await consumer.Receive(ct);
                     await Task.Delay(Random.Shared.Next(s.WorkMs / 2, s.WorkMs * 3 / 2 + 1), ct); // trabalho simulado
 
@@ -107,7 +114,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
 
                     emit(new("msg", message.Key, message.Value()));
                     await consumer.Acknowledge(message.MessageId, ct);  // confirma ESTA mensagem
-                    #endregion
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested && !consumer.State.IsFinalState())
                 {
@@ -123,7 +129,6 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
         try { await Task.WhenAll(watch, orders); }
         catch (Exception) { /* a terminar */ }
 
-        #region aula:erro Quando o processamento falha
         async Task FailedAsync(IMessage<string> message)
         {
             var attempt = Math.Max(attempts.AddOrUpdate(message.MessageId, 1, (_, n) => n + 1), (int)message.RedeliveryCount + 1);
@@ -145,16 +150,13 @@ public sealed class PulsarPlatform(IConfiguration config) : ILabPlatform
             await consumer.Acknowledge(message.MessageId, ct);
             emit(new("dlq", message.Key, message.Value()));
         }
-        #endregion
     }
 
-    #region aula:voltar Voltar a ler o que já passou
     private static async Task RewindAsync(IConsumer<string> consumer, int seconds, CancellationToken ct)
     {
         // Reposiciona a subscrição inteira no broker (depende da retenção configurada).
         await consumer.Seek(DateTimeOffset.UtcNow.AddSeconds(-seconds), ct);
     }
-    #endregion
 
     /// <summary>Conta ao ecrã se o broker pôs este programa a trabalhar, em espera, ou o recusou.</summary>
     private static async Task WatchAsync(IConsumer<string> consumer, Action<WorkerLine> emit, CancellationToken ct)

@@ -63,6 +63,20 @@ public static class PulsarAdmin
         }
     }
 
+    /// <summary>Cria uma subscrição que começa na próxima mensagem.</summary>
+    public static async Task CreateSubscriptionAsync(string adminUrl, string ns, string topic, string subscription)
+    {
+        using var response = await Http.PutAsync($"{adminUrl.TrimEnd('/')}/admin/v2/persistent/{ns}/{topic}/subscription/{subscription}", null);
+        if (response.StatusCode != HttpStatusCode.Conflict) response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>Apaga um topic e as suas subscrições. Não existir não é erro.</summary>
+    public static async Task DeleteTopicAsync(string adminUrl, string ns, string topic)
+    {
+        using var response = await Http.DeleteAsync($"{adminUrl.TrimEnd('/')}/admin/v2/persistent/{ns}/{topic}?force=true");
+        if (response.StatusCode != HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
+    }
+
     /// <summary>Nomes dos topics persistentes do namespace (vazio se o namespace não existir).</summary>
     public static async Task<IReadOnlySet<string>> ListAsync(string adminUrl, string ns)
     {
