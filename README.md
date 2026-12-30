@@ -20,9 +20,8 @@ Cada uma tem duas páginas:
 - **Laboratório** (`/`): publicação e pedido-resposta lado a lado, tudo manual: juntar instâncias, escolher o modo de
   leitura, publicar, enviar com erro, e fazer sair, desligar de repente ou bloquear cada instância. A frase no topo de cada
   painel explica o que está a acontecer. Cada instância é um processo à parte, que é mesmo morto ou congelado.
-- **Comparação** (`/comparacao.html`): cinco blocos para apresentar (distribuição, falhas, operação, C#/.NET e
-  adequação) e os resultados medidos. As setas do teclado passam de bloco. O botão **Medir** corre o mesmo teste nas
-  duas plataformas (as duas aplicações abertas, cerca de 3 minutos) e guarda em `%LOCALAPPDATA%\LabMensagens`.
+- **Comparação** (`/comparacao.html`): um só ecrã, para mostrar numa televisão. O botão **Medir** corre o mesmo teste
+  nas duas plataformas (as duas aplicações abertas, cerca de 3 minutos) e guarda em `%LOCALAPPDATA%\LabMensagens`.
 
 O código de cada plataforma está em `KafkaPlatform.cs` e `PulsarPlatform.cs` (publicação) e em
 `src/Lab.Messaging.Kafka` e `src/Lab.Messaging.Pulsar` (pedido-resposta). Os topics são criados automaticamente.

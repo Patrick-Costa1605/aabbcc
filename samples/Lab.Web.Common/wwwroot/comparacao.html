@@ -11,96 +11,15 @@
   <nav class="menu"><a href="#" data-app="Kafka">Kafka</a><a href="#" data-app="Pulsar">Pulsar</a><a href="/comparacao.html" class="on">Comparação</a></nav>
   <div class="top-right"><span id="status" role="status"></span><button class="btn primary" id="measure">Medir</button></div>
 </header>
-<main class="page">
-<nav class="tabs seg" aria-label="Blocos"><button data-go="distribuicao">1. Distribuição</button><button data-go="falhas">2. Falhas</button><button data-go="operacao">3. Operação</button><button data-go="csharp">4. C#/.NET</button><button data-go="industria">5. Na Amkor</button><button data-go="resultados">Resultados</button></nav>
-<section data-tab="distribuicao">
-  <h2>Como se divide o trabalho</h2>
-  <p class="answer">O mesmo caso nos dois: uma aplicação com 4 instâncias.</p>
-  <div class="two">
-    <div class="side kafka"><h3>Kafka · Consumer Group</h3>
-      <div class="flow"><h4>Topic com 3 partições</h4><div class="wire"><span class="box ">Partição 0</span><i></i><span class="box ">Instância 1</span></div><div class="wire"><span class="box ">Partição 1</span><i></i><span class="box ">Instância 2</span></div><div class="wire"><span class="box ">Partição 2</span><i></i><span class="box ">Instância 3</span></div><div class="wire"><span></span><span></span><span class="box idle">Instância 4: parada</span></div></div>
-    </div>
-    <div class="side pulsar"><h3>Pulsar · Subscription Key_Shared</h3>
-      <div class="flow"><h4>Um topic, repartido pela chave (a máquina)</h4><div class="wire"><span class="box ">WB-07, DA-01</span><i></i><span class="box ">Instância 1</span></div><div class="wire"><span class="box ">WB-08</span><i></i><span class="box ">Instância 2</span></div><div class="wire"><span class="box ">WB-09</span><i></i><span class="box ">Instância 3</span></div><div class="wire"><span class="box ">TST-02, DA-03</span><i></i><span class="box ">Instância 4</span></div></div>
-    </div>
-  </div>
-  <div class="scroll"><table class="diff"><tr><th></th><th>Kafka</th><th>Pulsar</th></tr><tr><td>Quem limita o paralelismo</td><td>O número de partições do topic</td><td>Em Shared e Key_Shared, não é preciso partições para juntar instâncias</td></tr><tr><td>Ordem</td><td>Garantida dentro de cada partição</td><td>Key_Shared: por chave. Failover e Exclusive: a do topic. Shared: sem garantia</td></tr><tr><td>Confirmação</td><td>Guarda uma posição por partição</td><td>Confirma mensagem a mensagem</td></tr><tr><td>Outras aplicações</td><td>Outro grupo recebe tudo</td><td>Outra subscription recebe tudo</td></tr></table></div>
-  <div class="take"><p><b>Porquê</b> No Kafka, a partição é a unidade que se entrega a uma instância. No Pulsar, é o broker que distribui as mensagens pelos consumidores da subscription.</p><p><b>Na prática</b> No Kafka, o número de partições decide-se com folga à partida: aumentá-lo depois muda a partição de cada chave. O Pulsar também tem topics com partições, para escalar o próprio topic.</p></div>
-  <p class="src"><span class="tag m">Observado</span> no laboratório: a 4.ª instância do Kafka fica sem partições. <span class="tag d">Documentado</span> As versões recentes do Kafka têm share groups, sem este limite; não os usámos.</p>
-</section>
-<section data-tab="falhas" hidden>
-  <h2>O que acontece quando algo falha</h2>
-  <div class="two">
-    <div>
-      <h3>Programa desligado de repente <span class="tag m">Medido</span></h3>
-      <p class="answer" id="off-answer"></p>
-      <div class="bars" id="off"></div>
-    </div>
-    <div class="take plain">
-      <p><b>Porquê</b> O Kafka só dá a instância como morta quando passa um prazo sem sinal dela. No Pulsar, o sistema operativo fecha a ligação e o broker sabe logo.</p>
-      <p><b>Na prática</b> As mensagens esperam, mas não se perdem. Se a máquina ficar sem energia ou sem rede, a ligação não é fechada e o Pulsar também espera por um prazo (não testado).</p>
-    </div>
-  </div>
-  <div class="scroll"><table class="diff"><tr><th>Outras situações</th><th>Kafka</th><th>Pulsar</th><th></th></tr><tr><td>Sai normalmente</td><td>Avisa o grupo; as partições são redistribuídas</td><td>Fecha; o que não confirmou vai para outros</td><td><span class="tag d">Documentado</span></td></tr><tr><td>Programa inteiro bloqueado</td><td><span class="val" data-key="recuperacao_bloqueada" data-of="Kafka">por medir</span>, com um prazo de 10 s (de origem 45 s), definido em cada aplicação</td><td><span class="val" data-key="recuperacao_bloqueada" data-of="Pulsar">por medir</span>, com um teste à ligação a cada 30 s, definido no servidor</td><td><span class="tag m">Medido</span> <span class="tag c">Configurável</span></td></tr><tr><td>Só o tratamento preso (ex.: base de dados não responde)</td><td>Passa a outro ao fim de 5 minutos (max.poll.interval.ms)</td><td>Fica com essa instância enquanto estiver ligada: a DotPulsar não tem prazo de confirmação</td><td><span class="tag n">Não testado</span></td></tr><tr><td>Uma mensagem falha sempre</td><td>As seguintes da partição esperam pelas 3 tentativas</td><td>As outras continuam; a que falhou chega fora de ordem</td><td><span class="tag m">Observado</span></td></tr><tr><td>Mensagens repetidas depois da falha</td><td>As processadas desde a última posição guardada (aqui, até 5 s)</td><td>As que ainda não tinham sido confirmadas</td><td><span class="tag c">Configurável</span></td></tr><tr><td>Falha de um broker</td><td>Uma réplica atualizada passa a líder</td><td>Outro broker assume o topic; os dados estão nos bookies</td><td><span class="tag d">Documentado</span> <span class="tag n">Não testado</span></td></tr></table></div>
-  <p class="src">A fila de erros (3 tentativas) é feita pela nossa aplicação nas duas plataformas. Nos dois casos, a entrega é <b>pelo menos uma vez</b>: o programa tem de aguentar uma mensagem repetida. Um prazo curto demais toma uma pausa normal por falha.</p>
-</section>
-<section data-tab="operacao" hidden>
-  <h2>O que é preciso instalar e manter</h2>
-  <div class="two">
-    <div class="side kafka"><h3>Kafka</h3>
-      <div class="stack"><div class="node "><h4>Brokers</h4><p>Recebem, entregam <b>e guardam</b> as mensagens no próprio disco</p></div><div class="node "><h4>Controllers (KRaft)</h4><p>Gerem o cluster. Podem ser servidores à parte ou os próprios brokers</p></div></div>
-    </div>
-    <div class="side pulsar"><h3>Pulsar</h3>
-      <div class="stack"><div class="node "><h4>Brokers</h4><p>Recebem e entregam. <b>Não guardam dados</b></p></div><div class="node "><h4>Bookies (BookKeeper)</h4><p>Guardam as mensagens</p></div><div class="node "><h4>Metadados (ZooKeeper ou Oxia)</h4><p>Coordenam o cluster</p></div></div>
-    </div>
-  </div>
-  <div class="scroll"><table class="diff"><tr><th>Implicação</th><th>Kafka</th><th>Pulsar</th></tr><tr><td>Componentes a instalar, vigiar e atualizar</td><td>Menos</td><td>Mais</td></tr><tr><td>Juntar um broker</td><td>Há que mover partições para ele aproveitar</td><td>Não é preciso mover dados</td></tr><tr><td>Crescer em armazenamento</td><td>Juntam-se brokers ou discos</td><td>Juntam-se bookies, sem mexer nos brokers</td></tr></table></div>
-  <div class="take"><p><b>Porquê</b> O Pulsar separa quem serve de quem guarda. Ganha-se flexibilidade e paga-se em componentes.</p><p><b>Na prática</b> Numa equipa pequena, quem vai operar o sistema pesa tanto como o desempenho.</p></div>
-  <p class="src"><span class="tag d">Documentado</span> <span class="tag n">Não testado</span> Testámos um servidor de cada, sem réplicas: não temos experiência nossa de operação em cluster.</p>
-</section>
-<section data-tab="csharp" hidden>
-  <h2>O que cada biblioteca dá em C#</h2>
-  <p class="answer">Um produto pode ter uma função que a biblioteca .NET não expõe.</p>
-  <div class="scroll"><table class="diff"><tr><th></th><th>Confluent.Kafka 2.16</th><th>DotPulsar 6.0.1</th></tr><tr><td>Quem mantém</td><td>Confluent (assente na librdkafka, em C)</td><td>Projeto Apache Pulsar (em .NET)</td></tr><tr><td>Transações (exactly-once entre topics)</td><td>Sim</td><td><b class="no">Não</b>. O Pulsar tem-nas, por exemplo em Java</td></tr><tr><td>Prazo de confirmação</td><td>Existe o equivalente: max.poll.interval.ms</td><td><b class="no">Não</b></td></tr><tr><td>Pedir nova entrega de uma mensagem</td><td>O consumidor volta atrás na partição</td><td>Sim, mas sem escolher o atraso (não há negative ack)</td></tr><tr><td>Entrega adiada</td><td>Não (o Kafka não tem)</td><td>Sim</td></tr><tr><td>Fila de erros automática</td><td>Não: feita por nós</td><td>Não: feita por nós</td></tr><tr><td>Pedido-resposta</td><td>Feito por nós</td><td>Feito por nós</td></tr></table></div>
-  <div class="take"><p><b>Porquê</b> A biblioteca .NET do Pulsar cobre menos funções do que a de Java.</p><p><b>Na prática</b> Antes de escolher o Pulsar, listar as funções necessárias e confirmar que existem em .NET. Exactly-once, em qualquer um, não cobre efeitos fora da plataforma, como gravar numa base de dados.</p></div>
-  <p class="src"><span class="tag d">Documentado</span> lista de funções e API pública das bibliotecas. <span class="tag m">Medido</span> A DotPulsar não liga TCP_NODELAY: num teste em Linux com a opção forçada, os piores atrasos em carga máxima desceram de 49 para 15 ms.</p>
-</section>
-<section data-tab="industria" hidden>
-  <h2>Adequação à Amkor</h2>
-  <div class="scroll"><table class="diff"><tr><th>Cenário</th><th>O que interessa</th><th>Kafka</th><th>Pulsar</th></tr><tr><td>Eventos de máquinas</td><td>Ordem por máquina</td><td>Chave = máquina; paralelismo até ao número de partições</td><td>Key_Shared por máquina</td></tr><tr><td>Alarmes</td><td>Não ficarem presos atrás de um erro</td><td>A partição espera</td><td>As outras continuam</td></tr><tr><td>Resultados de testes</td><td>Voltar a ler o histórico</td><td>Guarda por tempo ou tamanho, lidas ou não (de origem, 7 dias)</td><td>De origem, apaga o que todos confirmaram: é preciso configurar retenção</td></tr><tr><td>Consumidor parado umas horas</td><td>Não perder nada</td><td>Retoma, se estiver dentro da retenção</td><td>Retoma: guarda o não confirmado, salvo limites configurados</td></tr><tr><td>Comunicação entre sistemas</td><td>Pedido e resposta</td><td>A construir na aplicação</td><td>A construir na aplicação</td></tr></table></div>
-  <div class="two">
-    <div class="side kafka"><h3>O Kafka tende a encaixar se</h3><ul><li>O histórico e voltar a lê-lo forem importantes</li><li>A equipa quiser menos componentes</li><li>Forem precisas transações em C#</li></ul></div>
-    <div class="side pulsar"><h3>O Pulsar tende a encaixar se</h3><ul><li>For preciso juntar consumidores sem planear partições</li><li>Um erro não puder atrasar as mensagens seguintes</li><li>A entrega adiada for útil</li></ul></div>
-  </div>
-  <div class="take"><p><b>Por saber antes de decidir</b> Quantas máquinas e mensagens por segundo? Que atraso é aceitável? Quanto tempo guardar os dados? Quem opera? Como se liga à IFXLib e ao WebLogic?</p></div>
-</section>
-<section data-tab="resultados" hidden>
-  <h2>Resultados medidos</h2>
-  <p class="answer" id="when"></p>
-  <div class="two">
-    <div>
-      <h3>Atraso de uma mensagem</h3>
-      <p class="answer" id="time-answer"></p>
-      <div class="bars" id="time"></div>
-    </div>
-    <div>
-      <h3>Volume</h3>
-      <p class="answer" id="volume-answer"></p>
-      <div class="calc">
-        <label>Máquinas <input type="number" id="machines" min="1" max="100000" value="200"></label>
-        <label>Mensagens por segundo, cada uma <input type="number" id="per" min="0.1" max="1000" step="any" value="1"></label>
-      </div>
-      <div class="bars" id="volume"></div>
-      <p class="src">200 máquinas é um exemplo: ponha os valores da fábrica.</p>
-    </div>
-  </div>
-  <details class="more"><summary>Todos os números e condições</summary><div><div class="scroll" id="numbers"></div></div></details>
-  <div class="take"><p><b>Limites destes testes</b></p><ul>
-    <li>Um servidor de cada, sem réplicas, sem TLS. Os valores só valem para o computador onde se mediu.</li>
-    <li>Cada falha é uma única medição. Falha de broker, rede e energia não foram testadas.</li>
-    <li>Cada um confirma a leitura como é habitual: o Kafka a cada 5 s, o Pulsar mensagem a mensagem.</li>
-  </ul></div>
-</section>
+<main class="board">
+  <div class="row head"><span></span><h2 class="k">Kafka</h2><h2 class="p">Pulsar</h2></div>
+  <div class="row"><h3>4 programas a trabalhar</h3><div class="k"><div class="people"><i></i><i></i><i></i><i class="idle"></i></div><small>1 fica parado (3 partições)</small></div><div class="p"><div class="people"><i></i><i></i><i></i><i></i></div><small>os 4 trabalham</small></div></div>
+  <div class="row"><h3>Um programa falha<em>outro assume em</em></h3><div class="k"><div class="pair"><figure><b class="val" data-key="recuperacao_desligada" data-of="Kafka" data-kind="s">—</b><figcaption>desliga-se</figcaption></figure><figure><b class="val" data-key="recuperacao_bloqueada" data-of="Kafka" data-kind="s">—</b><figcaption>bloqueia</figcaption></figure></div></div><div class="p"><div class="pair"><figure><b class="val" data-key="recuperacao_desligada" data-of="Pulsar" data-kind="s">—</b><figcaption>desliga-se</figcaption></figure><figure><b class="val" data-key="recuperacao_bloqueada" data-of="Pulsar" data-kind="s">—</b><figcaption>bloqueia</figcaption></figure></div></div></div>
+  <div class="row"><h3>Mensagens por segundo<em>máximo atingido</em></h3><div class="k"><div class="meter"><u><i data-bar="Kafka"></i></u><b class="val" data-key="debito" data-of="Kafka" data-kind="n">—</b></div></div><div class="p"><div class="meter"><u><i data-bar="Pulsar"></i></u><b class="val" data-key="debito" data-of="Pulsar" data-kind="n">—</b></div></div></div>
+  <div class="row"><h3>Entrega de uma mensagem</h3><div class="k"><b class="val" data-key="atraso_p50" data-of="Kafka" data-kind="ms">—</b></div><div class="p"><b class="val" data-key="atraso_p50" data-of="Pulsar" data-kind="ms">—</b></div></div>
+  <div class="row"><h3>O que é preciso manter</h3><div class="k"><div class="pieces"><span>Brokers</span><span>Controllers</span></div></div><div class="p"><div class="pieces"><span>Brokers</span><span>Bookies</span><span>Metadados</span></div></div></div>
+  <div class="row"><h3>Em C#</h3><div class="k"><div class="checks"><span class="yes">✓ Transações</span><span class="nope">✕ Entrega adiada</span></div></div><div class="p"><div class="checks"><span class="nope">✕ Transações</span><span class="yes">✓ Entrega adiada</span></div></div></div>
+  <p class="foot">Um servidor de cada, sem réplicas. Os tempos de falha dependem de prazos configuráveis.</p>
 </main>
 <div class="toast" id="toast" role="alert"></div>
 <script src="comum.js"></script>
